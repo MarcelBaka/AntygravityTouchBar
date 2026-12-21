@@ -1,0 +1,778 @@
+import AppKit
+import AgyBarCore
+
+enum BarAction {
+    case openApp
+    case openFinder
+    case nextSession
+    case previousSession
+    case showSystemBar
+    case showDetail(DetailKind)
+    case closeDetail
+}
+
+enum DetailKind: Equatable {
+    case status, project
+}
+
+enum WidgetTap: Equatable {
+    case none, openApp, openFinder, detail(DetailKind)
+}
+
+class Widget: CALayer {
+    let config: WidgetConfig
+    var kind: WidgetKind { config.kind }
+    var preferredWidth: CGFloat = 0
+    var minimumWidth: CGFloat = 0
+    var hasContent = true
+    var tap: WidgetTap { .none }
+    var usesKeyPress: Bool { false }
+    var slideLayer: CALayer { self }
+
+    init(_ config: WidgetConfig) {
+        self.config = config
+        super.init()
+        contentsScale = Theme.scale
+        actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
+    }
+
+    override init(layer: Any) {
+        self.config = (layer as? Widget)?.config ?? WidgetConfig(.space)
+        super.init(layer: layer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ model: BarModel, animated: Bool) {}
+    func tick(_ model: BarModel, now: Date, animated: Bool) {}
+    func adapt(to barWidth: CGFloat) {}
+    func setPressed(_ on: Bool) {}
+
+    static func make(_ config: WidgetConfig) -> Widget {
+        switch config.kind {
+        case .brand: return BrandWidget(config)
+        case .status: return StatusWidget(config)
+        case .timer: return TimerWidget(config)
+        case .tools: return ToolsWidget(config)
+        case .subagents: return SubagentsWidget(config)
+        case .model: return ModelWidget(config)
+        case .tokens: return TokensWidget(config)
+        case .project: return ProjectWidget(config)
+        case .branch: return BranchWidget(config)
+        case .files: return FilesWidget(config)
+        case .openApp: return ActionButtonWidget(config, isApp: true)
+        case .finder: return ActionButtonWidget(config, isApp: false)
+        case .clock: return ClockWidget(config)
+        case .divider: return DividerWidget(config)
+        case .space: return SpaceWidget(config)
+        case .flexSpace: return FlexSpaceWidget(config)
+        }
+    }
+}
+
+final class BrandWidget: Widget {
+    override var tap: WidgetTap { .openApp }
+
+    private let logoLayer = CALayer()
+    private let topicLayer = TextLayer()
+    private var dotLayers: [CAShapeLayer] = []
+    private let demoTag = CALayer.plain()
+    private let demoText = TextLayer()
+    private var compact = false
+    private var phase: Phase = .offline
+    private var showTopic = true
+    private var showDots = true
+
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        logoLayer.contentsGravity = .resizeAspect
+        logoLayer.contentsScale = Theme.scale
+        logoLayer.contents = BrandAssets.colorCGImage
+        addSublayer(logoLayer)
+        addSublayer(topicLayer)
+
+        demoTag.backgroundColor = Theme.workingBg.cgColor
+        demoTag.cornerRadius = 4
+        demoTag.isHidden = true
+        demoText.text = NSAttributedString("DEMO", font: Theme.tag, color: Theme.working, kern: 0.4)
+        demoTag.addSublayer(demoText)
+        addSublayer(demoTag)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func adapt(to barWidth: CGFloat) {
+        compact = barWidth <= 760
+        recalcWidth()
+    }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        phase = model.phase
+        showTopic = config.isOn("topic") && !compact
+        showDots = config.isOn("dots") && model.pages.count > 1
+
+        let isOff = model.phase == .offline
+        logoLayer.contents = isOff ? BrandAssets.dimmedCGImage : BrandAssets.colorCGImage
+        logoLayer.opacity = isOff ? 0.42 : 1.0
+        updateLogoMotion(model.phase)
+
+        demoTag.isHidden = model.source != .demo
+        let topicStr = showTopic ? (model.topic ?? (model.phase == .idle ? "Ready" : nil)) : nil
+        topicLayer.text = topicStr.map { NSAttributedString($0, font: Theme.topic, color: isOff ? Theme.tertiary : Theme.secondary) }
+
+        while dotLayers.count < (showDots ? model.pages.count : 0) {
+            let d = CAShapeLayer()
+            d.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 5, height: 5), transform: nil)
+            d.bounds = CGRect(x: 0, y: 0, width: 5, height: 5)
+            addSublayer(d)
+            dotLayers.append(d)
+        }
+        while dotLayers.count > (showDots ? model.pages.count : 0) {
+            dotLayers.removeLast().removeFromSuperlayer()
+        }
+        for (i, d) in dotLayers.enumerated() {
+            let p = model.pages[i].phase
+            d.fillColor = Theme.accent(for: p).withAlphaComponent(i == model.pageIndex ? 1.0 : 0.45).cgColor
+        }
+        recalcWidth()
+        setNeedsLayout()
+    }
+
+    private func updateLogoMotion(_ phase: Phase) {
+        logoLayer.removeAnimation(forKey: "breath")
+        guard phase == .working else { return }
+        let op = CABasicAnimation(keyPath: "opacity")
+        op.fromValue = 0.62
+        op.toValue = 1.0
+        let lift = CABasicAnimation(keyPath: "transform.translation.y")
+        lift.fromValue = -0.8
+        lift.toValue = 0.8
+        let group = CAAnimationGroup()
+        group.animations = [op, lift]
+        group.duration = 2.4
+        group.autoreverses = true
+        group.repeatCount = .infinity
+        group.timingFunction = Theme.easeInOut
+        logoLayer.add(group, forKey: "breath")
+    }
+
+    private func recalcWidth() {
+        var w: CGFloat = 15
+        if !demoTag.isHidden { w += 6 + 34 }
+        if let t = topicLayer.text, t.length > 0 { w += 7 + min(t.textWidth, 128) }
+        if !dotLayers.isEmpty { w += 7 + CGFloat(dotLayers.count) * 5 + CGFloat(max(dotLayers.count - 1, 0)) * 3.5 }
+        preferredWidth = ceil(w)
+        minimumWidth = 15
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        let midY = bounds.midY
+        var x: CGFloat = 0
+        logoLayer.frame = CGRect(x: x, y: round(midY - 7.5), width: 15, height: 15)
+        x += 15
+        if !demoTag.isHidden {
+            x += 6
+            demoTag.frame = CGRect(x: x, y: round(midY - 6.5), width: 34, height: 13)
+            demoText.place(x: 4, midY: 6.5)
+            x += 34
+        }
+        if let t = topicLayer.text, t.length > 0 {
+            x += 7
+            let maxT = min(t.textWidth, 128)
+            topicLayer.place(x: x, midY: midY, maxWidth: maxT)
+            x += maxT
+        } else {
+            topicLayer.string = nil
+        }
+        if !dotLayers.isEmpty {
+            x += 7
+            for d in dotLayers {
+                d.position = CGPoint(x: x + 2.5, y: midY)
+                x += 8.5
+            }
+        }
+    }
+}
+
+final class StatusWidget: Widget {
+    override var tap: WidgetTap { .detail(.status) }
+
+    private let dot = CAShapeLayer()
+    private let halo = CAShapeLayer()
+    private let titleLayer = TextLayer()
+    private let detailLayer = TextLayer()
+    private let timerLayer = TextLayer()
+    private let shimmer = CAGradientLayer()
+    private var showDetail = true
+    private var showTimer = true
+    private var shimmerEnabled = true
+    private var phase: Phase = .offline
+    private var lastTitle = ""
+    private var lastDetail: String?
+    private var elapsed: String?
+
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        halo.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 14, height: 14), transform: nil)
+        halo.bounds = CGRect(x: 0, y: 0, width: 14, height: 14)
+        halo.opacity = 0
+        addSublayer(halo)
+
+        dot.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 7.5, height: 7.5), transform: nil)
+        dot.bounds = CGRect(x: 0, y: 0, width: 7.5, height: 7.5)
+        addSublayer(dot)
+
+        addSublayer(titleLayer)
+        addSublayer(detailLayer)
+        addSublayer(timerLayer)
+
+        shimmer.startPoint = CGPoint(x: 0, y: 0.5)
+        shimmer.endPoint = CGPoint(x: 1, y: 0.5)
+        shimmer.colors = [
+            NSColor.white.withAlphaComponent(0.0).cgColor,
+            NSColor.white.withAlphaComponent(0.22).cgColor,
+            NSColor.white.withAlphaComponent(0.0).cgColor,
+        ]
+        shimmer.locations = [0, 0.5, 1]
+        shimmer.isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        let oldPhase = phase
+        phase = model.phase
+        showDetail = config.isOn("detail")
+        showTimer = config.isOn("timer")
+        shimmerEnabled = config.isOn("shimmer")
+
+        let accent = Theme.accent(for: phase)
+        CALayer.animate(animated ? Theme.normal : 0) {
+            dot.fillColor = accent.cgColor
+            halo.fillColor = accent.cgColor
+        }
+
+        lastTitle = model.statusTitle
+        switch phase {
+        case .working: lastDetail = showDetail ? model.detail : nil
+        case .waiting, .error, .canceled: lastDetail = showDetail ? model.message : nil
+        case .completed: lastDetail = model.lastTurnDuration.map { "in " + Format.duration($0) }
+        case .idle, .offline: lastDetail = nil
+        }
+
+        titleLayer.text = NSAttributedString(lastTitle, font: Theme.status, color: phase == .offline ? Theme.tertiary : Theme.primary)
+        detailLayer.text = lastDetail.map { NSAttributedString($0, font: Theme.statusDetail, color: Theme.secondary) }
+
+        if animated && oldPhase != phase {
+            playTransitionPulse(from: oldPhase, to: phase)
+        }
+        updateShimmer()
+        recalcWidth()
+        setNeedsLayout()
+    }
+
+    override func tick(_ model: BarModel, now: Date, animated: Bool) {
+        if showTimer, (model.phase == .working || model.phase == .waiting), let start = model.turnStartedAt {
+            elapsed = Format.elapsed(now.timeIntervalSince(start))
+            timerLayer.text = NSAttributedString(elapsed!, font: Theme.digits, color: Theme.accent(for: model.phase))
+        } else {
+            elapsed = nil
+            timerLayer.text = nil
+        }
+        recalcWidth()
+        setNeedsLayout()
+    }
+
+    private func playTransitionPulse(from: Phase, to: Phase) {
+        halo.removeAllAnimations()
+        removeAnimation(forKey: "errorNudge")
+        if to == .waiting || to == .completed {
+            let s = CABasicAnimation(keyPath: "transform.scale")
+            s.fromValue = 0.6; s.toValue = to == .completed ? 1.55 : 1.35
+            let o = CABasicAnimation(keyPath: "opacity")
+            o.fromValue = 0.55; o.toValue = 0.0
+            let g = CAAnimationGroup()
+            g.animations = [s, o]
+            g.duration = to == .completed ? 0.60 : 0.65
+            g.timingFunction = Theme.easeOut
+            halo.add(g, forKey: "pulse")
+        } else if to == .error {
+            let n = CAKeyframeAnimation(keyPath: "transform.translation.x")
+            n.values = [0, -2, 2, -1, 0]
+            n.duration = 0.28
+            n.timingFunction = Theme.easeOut
+            add(n, forKey: "errorNudge")
+        }
+    }
+
+    private func updateShimmer() {
+        titleLayer.removeAnimation(forKey: "shimmer")
+        guard phase == .working && shimmerEnabled else { return }
+        let op = CABasicAnimation(keyPath: "opacity")
+        op.fromValue = 0.82
+        op.toValue = 1.0
+        op.duration = 2.8
+        op.autoreverses = true
+        op.repeatCount = .infinity
+        op.timingFunction = Theme.easeInOut
+        titleLayer.add(op, forKey: "shimmer")
+    }
+
+    private func recalcWidth() {
+        let tw = titleLayer.text?.textWidth ?? 0
+        let dw = detailLayer.text?.textWidth ?? 0
+        let tmw = timerLayer.text?.textWidth ?? 0
+        var w: CGFloat = 15 + tw
+        if dw > 0 { w += 8 + dw }
+        if tmw > 0 { w += 9 + tmw }
+        preferredWidth = ceil(w)
+        minimumWidth = ceil(15 + min(tw, 80))
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        let midY = bounds.midY
+        dot.position = CGPoint(x: 4, y: midY)
+        halo.position = dot.position
+        var x: CGFloat = 15
+        let tmw = timerLayer.text?.textWidth ?? 0
+        let reserveTimer = tmw > 0 ? tmw + 9 : 0
+        let avail = max(bounds.width - x - reserveTimer, 20)
+
+        let titleMax = min(titleLayer.text?.textWidth ?? 0, avail)
+        titleLayer.place(x: x, midY: midY, maxWidth: titleMax)
+        x += titleMax
+
+        let remForDetail = max(bounds.width - x - reserveTimer - 8, 0)
+        if let d = detailLayer.text, d.length > 0, remForDetail >= 28 {
+            x += 8
+            let dw = min(d.textWidth, remForDetail)
+            detailLayer.place(x: x, midY: midY, maxWidth: dw)
+            x += dw
+        } else {
+            detailLayer.string = nil
+        }
+
+        if tmw > 0 {
+            x += 9
+            timerLayer.place(x: x, midY: midY)
+        } else {
+            timerLayer.string = nil
+        }
+    }
+}
+
+final class TimerWidget: Widget {
+    private let textLayer = TextLayer()
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        addSublayer(textLayer)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        tick(model, now: Date(), animated: animated)
+    }
+
+    override func tick(_ model: BarModel, now: Date, animated: Bool) {
+        let icon = config.isOn("icon") ? "◷ " : ""
+        if (model.phase == .working || model.phase == .waiting), let start = model.turnStartedAt {
+            textLayer.text = NSAttributedString(icon + Format.elapsed(now.timeIntervalSince(start)), font: Theme.digits, color: Theme.accent(for: model.phase))
+        } else if let last = model.lastTurnDuration {
+            textLayer.text = NSAttributedString(icon + "in " + Format.duration(last), font: Theme.digits, color: Theme.completed)
+        } else {
+            textLayer.text = NSAttributedString(icon + "—", font: Theme.digits, color: Theme.tertiary)
+        }
+        preferredWidth = ceil((textLayer.text?.textWidth ?? 20) + 6)
+        minimumWidth = preferredWidth
+        setNeedsLayout()
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        textLayer.place(x: 3, midY: bounds.midY)
+    }
+}
+
+final class ToolsWidget: Widget {
+    private let textLayer = TextLayer()
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        addSublayer(textLayer)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        let icon = config.isOn("icon") ? "⌘ " : ""
+        let label = model.toolCount == 0 ? "0" : "\(model.toolCount) \(model.toolCount == 1 ? "call" : "calls")"
+        textLayer.text = NSAttributedString(icon + label, font: Theme.digits, color: model.toolCount > 0 ? Theme.primary : Theme.tertiary)
+        preferredWidth = ceil((textLayer.text?.textWidth ?? 20) + 8)
+        minimumWidth = preferredWidth
+        setNeedsLayout()
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        textLayer.place(x: 4, midY: bounds.midY)
+    }
+}
+
+final class SubagentsWidget: Widget {
+    private let pill = CALayer.plain()
+    private let dot = CAShapeLayer()
+    private let textLayer = TextLayer()
+
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        pill.backgroundColor = Theme.workingBg.cgColor
+        pill.cornerRadius = 5
+        addSublayer(pill)
+        dot.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 5, height: 5), transform: nil)
+        dot.bounds = CGRect(x: 0, y: 0, width: 5, height: 5)
+        dot.fillColor = Theme.working.cgColor
+        pill.addSublayer(dot)
+        pill.addSublayer(textLayer)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        hasContent = model.activeSubagents > 0
+        let noun = model.activeSubagents == 1 ? "subagent" : "subagents"
+        textLayer.text = NSAttributedString("+\(model.activeSubagents) \(noun)", font: NSFont.systemFont(ofSize: 10.5, weight: .semibold), color: Theme.working)
+        preferredWidth = hasContent ? ceil((textLayer.text?.textWidth ?? 40) + 24) : 0
+        minimumWidth = preferredWidth
+        setNeedsLayout()
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        let midY = bounds.midY
+        pill.frame = CGRect(x: 0, y: round(midY - 11), width: bounds.width, height: 22)
+        dot.position = CGPoint(x: 9.5, y: 11)
+        textLayer.place(x: 16.5, midY: 11)
+    }
+}
+
+final class ModelWidget: Widget {
+    private let pill = CALayer.plain()
+    private let logoLayer = CALayer()
+    private let textLayer = TextLayer()
+
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        pill.backgroundColor = Theme.surface.cgColor
+        pill.cornerRadius = 6
+        addSublayer(pill)
+        logoLayer.contentsGravity = .resizeAspect
+        logoLayer.contentsScale = Theme.scale
+        logoLayer.contents = BrandAssets.colorCGImage
+        pill.addSublayer(logoLayer)
+        pill.addSublayer(textLayer)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        guard let raw = model.modelName, !raw.isEmpty else {
+            hasContent = false; preferredWidth = 0; return
+        }
+        hasContent = true
+        let shown = config.isOn("compact") ? (raw.split(separator: " ").last.map(String.init) ?? raw) : raw
+        textLayer.text = NSAttributedString(shown, font: Theme.small, color: Theme.secondary)
+        let iconW: CGFloat = config.isOn("icon") ? 16 : 0
+        preferredWidth = ceil(min(textLayer.text?.textWidth ?? 0, 128) + iconW + 16)
+        minimumWidth = 64
+        setNeedsLayout()
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        let midY = bounds.midY
+        pill.frame = CGRect(x: 0, y: round(midY - 12), width: bounds.width, height: 24)
+        let showIcon = config.isOn("icon")
+        logoLayer.isHidden = !showIcon
+        var x: CGFloat = 8
+        if showIcon {
+            logoLayer.frame = CGRect(x: x, y: 6, width: 12, height: 12)
+            x += 16
+        }
+        textLayer.place(x: x, midY: 12, maxWidth: max(bounds.width - x - 8, 20))
+    }
+}
+
+final class TokensWidget: Widget {
+    private let pill = CALayer.plain()
+    private let textLayer = TextLayer()
+
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        pill.backgroundColor = Theme.surface.cgColor
+        pill.borderColor = Theme.hairline.cgColor
+        pill.borderWidth = 0.75
+        pill.cornerRadius = 6
+        addSublayer(pill)
+        pill.addSublayer(textLayer)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        guard let t = model.tokens else {
+            textLayer.text = NSAttributedString("tokens —", font: Theme.cardMeta, color: Theme.tertiary)
+            preferredWidth = ceil((textLayer.text?.textWidth ?? 40) + 16)
+            return
+        }
+        let s = "\(Format.compactTokens(t.inputTokens)) in · \(Format.compactTokens(t.outputTokens)) out"
+        textLayer.text = NSAttributedString(s, font: Theme.cardMeta, color: Theme.secondary)
+        preferredWidth = ceil((textLayer.text?.textWidth ?? 60) + 16)
+        minimumWidth = preferredWidth
+        setNeedsLayout()
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        pill.frame = CGRect(x: 0, y: round(bounds.midY - 12), width: bounds.width, height: 24)
+        textLayer.place(x: 8, midY: 12)
+    }
+}
+
+final class ProjectWidget: Widget {
+    override var tap: WidgetTap { .detail(.project) }
+
+    private let card = CALayer.plain()
+    private let titleLayer = TextLayer()
+    private let metaLayer = TextLayer()
+    private var compact = false
+
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        card.backgroundColor = Theme.surface.cgColor
+        card.borderColor = Theme.hairline.cgColor
+        card.borderWidth = 0.75
+        card.cornerRadius = 6
+        addSublayer(card)
+        card.addSublayer(titleLayer)
+        card.addSublayer(metaLayer)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func adapt(to barWidth: CGFloat) {
+        compact = config.isOn("compact") || barWidth <= 760
+        recalcWidth()
+    }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        guard let p = model.project else {
+            hasContent = false; preferredWidth = 0; return
+        }
+        hasContent = true
+        titleLayer.text = NSAttributedString(p.name, font: Theme.cardTitle, color: Theme.primary)
+        var metaParts: [String] = []
+        if config.isOn("meta") && !compact {
+            if let b = p.branch { metaParts.append(b) }
+            if let n = p.changedFiles, n > 0 { metaParts.append("\(n)") }
+        }
+        let meta = metaParts.joined(separator: " · ")
+        metaLayer.text = meta.isEmpty ? nil : NSAttributedString(meta, font: Theme.cardMeta, color: Theme.tertiary)
+        recalcWidth()
+        setNeedsLayout()
+    }
+
+    private func recalcWidth() {
+        let tw = min(titleLayer.text?.textWidth ?? 0, 128)
+        let mw = min(metaLayer.text?.textWidth ?? 0, 128)
+        preferredWidth = ceil(max(tw, mw) + 18)
+        minimumWidth = 68
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        card.frame = CGRect(x: 0, y: round(bounds.midY - 13), width: bounds.width, height: 26)
+        let maxW = max(bounds.width - 18, 20)
+        if let m = metaLayer.text, m.length > 0 {
+            titleLayer.place(x: 9, midY: 17.5, maxWidth: maxW)
+            metaLayer.place(x: 9, midY: 7.5, maxWidth: maxW)
+        } else {
+            titleLayer.place(x: 9, midY: 13, maxWidth: maxW)
+            metaLayer.string = nil
+        }
+    }
+}
+
+final class BranchWidget: Widget {
+    private let textLayer = TextLayer()
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        addSublayer(textLayer)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        guard let branch = model.project?.branch, !branch.isEmpty else {
+            hasContent = false; preferredWidth = 0; return
+        }
+        hasContent = true
+        let prefix = config.isOn("icon") ? "⎇ " : ""
+        textLayer.text = NSAttributedString(prefix + branch, font: Theme.small, color: Theme.secondary)
+        preferredWidth = ceil(min(textLayer.text?.textWidth ?? 0, 118) + 8)
+        minimumWidth = 48
+        setNeedsLayout()
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        textLayer.place(x: 4, midY: bounds.midY, maxWidth: max(bounds.width - 8, 16))
+    }
+}
+
+final class FilesWidget: Widget {
+    private let textLayer = TextLayer()
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        addSublayer(textLayer)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        guard let count = model.project?.changedFiles else {
+            hasContent = false; preferredWidth = 0; return
+        }
+        hasContent = true
+        let prefix = config.isOn("icon") ? "◻︎ " : ""
+        let text = count == 0 ? "clean" : "\(count) \(count == 1 ? "file" : "files")"
+        textLayer.text = NSAttributedString(prefix + text, font: Theme.small, color: count > 0 ? Theme.working : Theme.tertiary)
+        preferredWidth = ceil((textLayer.text?.textWidth ?? 30) + 8)
+        minimumWidth = preferredWidth
+        setNeedsLayout()
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        textLayer.place(x: 4, midY: bounds.midY)
+    }
+}
+
+final class ActionButtonWidget: Widget {
+    let isApp: Bool
+    override var tap: WidgetTap { isApp ? .openApp : .openFinder }
+    override var usesKeyPress: Bool { true }
+
+    private let bg = CALayer.plain()
+    private let iconLayer = CALayer()
+    private let labelLayer = TextLayer()
+
+    init(_ config: WidgetConfig, isApp: Bool) {
+        self.isApp = isApp
+        super.init(config)
+        bg.backgroundColor = Theme.key.cgColor
+        bg.cornerRadius = 7
+        addSublayer(bg)
+        iconLayer.contentsGravity = .resizeAspect
+        iconLayer.contentsScale = Theme.scale
+        if isApp {
+            iconLayer.contents = BrandAssets.colorCGImage
+        } else {
+            labelLayer.text = NSAttributedString(config.isOn("label") ? "Finder" : "⌘", font: Theme.label, color: Theme.primary)
+        }
+        bg.addSublayer(iconLayer)
+        bg.addSublayer(labelLayer)
+        updateLabel()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func updateLabel() {
+        if isApp {
+            iconLayer.isHidden = false
+            labelLayer.text = config.isOn("label") ? NSAttributedString("Open App", font: Theme.label, color: Theme.primary) : nil
+            preferredWidth = config.isOn("label") ? ceil(14 + 6 + (labelLayer.text?.textWidth ?? 50) + 18) : 28
+        } else {
+            iconLayer.isHidden = true
+            let s = config.isOn("label") ? "Finder" : "Dir"
+            labelLayer.text = NSAttributedString(s, font: Theme.label, color: Theme.primary)
+            preferredWidth = ceil((labelLayer.text?.textWidth ?? 20) + 16)
+        }
+        minimumWidth = preferredWidth
+    }
+
+    override func setPressed(_ on: Bool) {
+        CALayer.animate(on ? 0.08 : Theme.normal) {
+            bg.backgroundColor = (on ? Theme.keyPressed : Theme.key).cgColor
+        }
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        bg.frame = CGRect(x: 0, y: round(bounds.midY - 12), width: bounds.width, height: 24)
+        if isApp {
+            let showText = config.isOn("label")
+            iconLayer.frame = CGRect(x: showText ? 8 : 7, y: 5, width: 14, height: 14)
+            if showText { labelLayer.place(x: 27, midY: 12) } else { labelLayer.string = nil }
+        } else {
+            let w = labelLayer.text?.textWidth ?? 20
+            labelLayer.place(x: round((bounds.width - w) / 2), midY: 12)
+        }
+    }
+}
+
+final class ClockWidget: Widget {
+    private let textLayer = TextLayer()
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        addSublayer(textLayer)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        tick(model, now: Date(), animated: animated)
+    }
+
+    override func tick(_ model: BarModel, now: Date, animated: Bool) {
+        let str = Format.clock(now, format: config.value("format"), showDate: config.isOn("date"))
+        textLayer.text = NSAttributedString(str, font: Theme.digits, color: Theme.secondary)
+        preferredWidth = ceil((textLayer.text?.textWidth ?? 34) + 4)
+        minimumWidth = preferredWidth
+        setNeedsLayout()
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        textLayer.place(x: 2, midY: bounds.midY)
+    }
+}
+
+final class DividerWidget: Widget {
+    private let line = CALayer.plain()
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        line.backgroundColor = Theme.hairline.cgColor
+        addSublayer(line)
+        preferredWidth = 1
+        minimumWidth = 1
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        line.frame = CGRect(x: 0, y: round(bounds.midY - 7), width: 1, height: 14)
+    }
+}
+
+final class SpaceWidget: Widget {
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        switch config.value("size") {
+        case "small": preferredWidth = 10
+        case "large": preferredWidth = 34
+        default: preferredWidth = 20
+        }
+        minimumWidth = preferredWidth
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+final class FlexSpaceWidget: Widget {
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        preferredWidth = 8
+        minimumWidth = 0
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}

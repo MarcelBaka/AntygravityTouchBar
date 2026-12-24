@@ -9,12 +9,19 @@ public final class TranscriptReader {
     }
 
     private var cache: [String: Entry] = [:]
-    private static let marker = Data(#""type":"PLANNER_RESPONSE""#.utf8)
+    private static let marker = Data("PLANNER_RESPONSE".utf8)
     private static let maxRead: UInt64 = 4 << 20
 
     public init() {}
 
+    public func prune(keeping activePaths: Set<String>) {
+        cache = cache.filter { activePaths.contains($0.key) }
+    }
+
     public func tokens(path: String) -> TokenSnapshot? {
+        guard !path.isEmpty, !(path as NSString).pathComponents.contains("..") else {
+            return nil
+        }
         var entry = cache[path] ?? Entry()
         guard let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.uint64Value else {
             return entry.tokens
@@ -43,6 +50,7 @@ public final class TranscriptReader {
             let lineStart = complete[..<r.lowerBound].lastIndex(of: UInt8(ascii: "\n")).map { $0 + 1 } ?? complete.startIndex
             let lineEnd = complete[r.upperBound...].firstIndex(of: UInt8(ascii: "\n")) ?? complete.endIndex
             if let obj = try? JSONSerialization.jsonObject(with: complete[lineStart..<lineEnd]) as? [String: Any],
+               (obj["type"] as? String) == "PLANNER_RESPONSE",
                let inp = (obj["input_tokens"] as? NSNumber)?.intValue,
                let out = (obj["output_tokens"] as? NSNumber)?.intValue {
                 let cacheRead = (obj["cache_read_tokens"] as? NSNumber)?.intValue ?? 0

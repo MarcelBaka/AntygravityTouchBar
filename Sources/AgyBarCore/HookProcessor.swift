@@ -184,6 +184,10 @@ public enum HookProcessor {
             if tool.hasPrefix("mcp_") {
                 return (.usingTool, String(tool.dropFirst(4).prefix(28)))
             }
+            if tool.lowercased().contains("search") {
+                let hint = (args["query"] as? String) ?? (args["Query"] as? String) ?? (args["pattern"] as? String) ?? file
+                return (.searching, hint.map { String($0.prefix(32)) })
+            }
             return (.working, tool.isEmpty ? nil : tool)
         }
     }
@@ -197,12 +201,16 @@ public enum HookProcessor {
     private static let reviewPattern = try! NSRegularExpression(
         pattern: #"^\s*git\s+(diff|status|log|show|blame)\b"#
     )
+    private static let searchPattern = try! NSRegularExpression(
+        pattern: #"(^|[\s;&|])(rg|grep|egrep|fgrep|find|fd)\b"#
+    )
 
     public static func classifyCommand(_ command: String) -> Activity {
         let range = NSRange(command.startIndex..., in: command)
         if testPattern.firstMatch(in: command, range: range) != nil { return .runningTests }
         if buildPattern.firstMatch(in: command, range: range) != nil { return .building }
         if reviewPattern.firstMatch(in: command, range: range) != nil { return .reviewing }
+        if searchPattern.firstMatch(in: command, range: range) != nil { return .searching }
         return .runningCommands
     }
 

@@ -17,5 +17,8 @@ final class StoreTests: XCTestCase {
         Store.write(rec, to: url)
         let loaded = Store.read(SessionRecord.self, from: url)
         XCTAssertEqual(loaded, rec)
+
+        Store.clearSessions()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 }

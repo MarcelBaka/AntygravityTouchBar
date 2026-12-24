@@ -1,6 +1,17 @@
 import Foundation
 import ServiceManagement
 
+enum LoginItemError: LocalizedError {
+    case requiresApproval
+
+    var errorDescription: String? {
+        switch self {
+        case .requiresApproval:
+            return "macOS requires approval in System Settings → General → Login Items before Antygravity touch bar app can launch at login."
+        }
+    }
+}
+
 enum LoginItem {
     private static let label = "com.antygravitytouchbar.app.login"
 
@@ -26,6 +37,9 @@ enum LoginItem {
         if #available(macOS 13.0, *) {
             try SMAppService.mainApp.register()
             try removeLegacyAgent()
+            if SMAppService.mainApp.status == .requiresApproval {
+                throw LoginItemError.requiresApproval
+            }
             return
         }
         let plist: [String: Any] = [

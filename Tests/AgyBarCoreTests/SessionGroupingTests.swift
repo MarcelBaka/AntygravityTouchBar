@@ -22,12 +22,27 @@ final class SessionGroupingTests: XCTestCase {
         XCTAssertEqual(groups[0].rootConversationId, "r1")
         XCTAssertEqual(groups[0].activeSubagents, 2)
         XCTAssertEqual(groups[0].effectivePhase, .waiting)
+        XCTAssertEqual(groups[0].urgentRecord?.conversationId, "s2")
 
         let picked = SessionAggregator.pickActive(from: groups, pinnedRootId: nil)
         XCTAssertEqual(picked?.rootConversationId, "r1")
 
         let pinned = SessionAggregator.pickActive(from: groups, pinnedRootId: "r2")
         XCTAssertEqual(pinned?.rootConversationId, "r2")
+    }
+
+    func testSubagentErrorBubblesWhenParentIdle() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        var root = SessionRecord(conversationId: "r1", rootConversationId: "r1", cwd: "/a", now: now.addingTimeInterval(-30))
+        root.phase = .idle
+        var subErr = SessionRecord(conversationId: "s1", rootConversationId: "r1", cwd: "/a", now: now.addingTimeInterval(-10))
+        subErr.phase = .error
+        subErr.message = "Max invocations"
+
+        let groups = SessionAggregator.groups(from: [root, subErr], now: now)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].effectivePhase, .error)
+        XCTAssertEqual(groups[0].urgentRecord?.message, "Max invocations")
     }
 
     func testDecayAndTTL() {
@@ -43,6 +58,16 @@ final class SessionGroupingTests: XCTestCase {
         canceled.phaseSince = now.addingTimeInterval(-30)
         canceled.updatedAt = now.addingTimeInterval(-30)
         XCTAssertEqual(SessionAggregator.decayedPhase(for: canceled, now: now), .idle)
+
+        var stuckWorking = SessionRecord(conversationId: "w1", cwd: "/a", now: now.addingTimeInterval(-3600))
+        stuckWorking.phase = .working
+        stuckWorking.updatedAt = now.addingTimeInterval(-(SessionAggregator.workingStaleTTL + 5))
+        XCTAssertEqual(SessionAggregator.decayedPhase(for: stuckWorking, now: now), .idle)
+
+        var stuckWaiting = SessionRecord(conversationId: "q1", cwd: "/a", now: now.addingTimeInterval(-9000))
+        stuckWaiting.phase = .waiting
+        stuckWaiting.updatedAt = now.addingTimeInterval(-(SessionAggregator.waitingStaleTTL + 5))
+        XCTAssertEqual(SessionAggregator.decayedPhase(for: stuckWaiting, now: now), .idle)
 
         var stale = SessionRecord(conversationId: "old", cwd: "/a", now: now.addingTimeInterval(-30_000))
         stale.updatedAt = now.addingTimeInterval(-(SessionAggregator.staleTTL + 10))

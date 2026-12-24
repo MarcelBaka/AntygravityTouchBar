@@ -201,7 +201,7 @@ final class BarView: NSView {
             if model.toolCount > 0 { parts.append("\(model.toolCount) calls") }
             if model.activeSubagents > 0 { parts.append("+\(model.activeSubagents) subagents") }
             if let m = model.modelName { parts.append(m) }
-            parts.append("(tap to close · click logo for App)")
+            parts.append("(tap to close · tap logo for App)")
             detailText.text = NSAttributedString(parts.joined(separator: "  ·  "), font: Theme.small, color: Theme.primary)
         case .project:
             guard let p = model.project else {
@@ -331,7 +331,9 @@ final class BarView: NSView {
             CALayer.animate(0.08) { actionButton.opacity = 0.72 }
             return
         }
-        if let hit = widgets.first(where: { !$0.isHidden && $0.frame.insetBy(dx: -6, dy: 0).contains(local) }), hit.tap != .none {
+        if local.x >= 0 && local.x <= main.bounds.width,
+           let hit = widgets.first(where: { !$0.isHidden && $0.frame.insetBy(dx: -6, dy: 0).contains(local) }),
+           hit.tap != .none {
             pressedWidget = hit
             if hit.usesKeyPress {
                 hit.setPressed(true)
@@ -359,8 +361,8 @@ final class BarView: NSView {
             showDetail(nil)
             return
         }
-        if p.x < edgeInset + 4 && !leftArrow.isHidden { onAction?(.previousSession); return }
-        if p.x > bounds.width - edgeInset - 4 && !rightArrow.isHidden { onAction?(.nextSession); return }
+        if p.x < edgeInset && !leftArrow.isHidden { onAction?(.previousSession); return }
+        if p.x > bounds.width - edgeInset && !rightArrow.isHidden { onAction?(.nextSession); return }
 
         let local = CGPoint(x: p.x - edgeInset, y: p.y)
         if !actionButton.isHidden && actionButtonFrame.insetBy(dx: -4, dy: -2).contains(local) {
@@ -377,6 +379,15 @@ final class BarView: NSView {
         }
     }
 
+    private func handleCancel() {
+        CALayer.animate(Theme.quick) {
+            pressHighlight.opacity = 0
+            if !actionButton.isHidden { actionButton.opacity = 1 }
+        }
+        pressedWidget?.setPressed(false)
+        pressedWidget = nil
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { isInteractive ? super.hitTest(point) : nil }
     override func mouseDown(with event: NSEvent) { handleDown(at: convert(event.locationInWindow, from: nil)) }
     override func mouseUp(with event: NSEvent) { handleUp(at: convert(event.locationInWindow, from: nil)) }
@@ -384,6 +395,9 @@ final class BarView: NSView {
         if let t = event.touches(matching: .began, in: self).first {
             handleDown(at: t.location(in: self))
         }
+    }
+    override func touchesCancelled(with event: NSEvent) {
+        handleCancel()
     }
     override func touchesEnded(with event: NSEvent) {
         if let t = event.touches(matching: .ended, in: self).first {

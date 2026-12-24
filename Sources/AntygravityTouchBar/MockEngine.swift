@@ -7,7 +7,7 @@ final class MockEngine {
     private var timer: DispatchSourceTimer?
     private var step = 0
     private var activeIndex = 0
-    private let startTime = Date()
+    private var turnAnchor = Date()
 
     private let project1 = ProjectModel(name: "antygravity-tb", path: NSHomeDirectory(), branch: "main", changedFiles: 3)
     private let project2 = ProjectModel(name: "api-service", path: NSHomeDirectory(), branch: "feat/hooks", changedFiles: 1)
@@ -15,12 +15,14 @@ final class MockEngine {
     func start() {
         stop()
         step = 0
+        turnAnchor = Date()
         emitCurrent()
         let t = DispatchSource.makeTimerSource(queue: .main)
         t.schedule(deadline: .now() + 4.5, repeating: 4.5)
         t.setEventHandler { [weak self] in
             guard let self else { return }
             self.step = (self.step + 1) % 6
+            if self.step == 0 { self.turnAnchor = Date() }
             self.emitCurrent()
         }
         t.resume()
@@ -75,7 +77,7 @@ final class MockEngine {
         let activity: Activity?
         let detail: String?
         let message: String?
-        var turnStart: Date? = now.addingTimeInterval(-72)
+        var turnStart: Date? = turnAnchor
         var lastDur: TimeInterval?
 
         switch step {
@@ -88,7 +90,9 @@ final class MockEngine {
         case 3:
             phase = .waiting; activity = nil; detail = nil; message = "2 options · ask_question"
         case 4:
-            phase = .completed; activity = nil; detail = nil; message = nil; turnStart = nil; lastDur = 84
+            phase = .completed; activity = nil; detail = nil; message = nil
+            lastDur = max(now.timeIntervalSince(turnAnchor), 1)
+            turnStart = nil
         default:
             phase = .error; activity = nil; detail = nil; message = "Max invocations"; turnStart = nil
         }

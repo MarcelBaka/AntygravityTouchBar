@@ -37,7 +37,7 @@ final class HookProcessorTests: XCTestCase {
                 "id": "t1",
                 "name": "edit_file",
                 "args": ["Path": "/repo/Sources/BarView.swift"],
-            ],
+            ] as [String: Any],
         ], to: base, now: t0.addingTimeInterval(1))
         XCTAssertEqual(pre?.phase, .working)
         XCTAssertEqual(pre?.activity, .editing)
@@ -64,10 +64,10 @@ final class HookProcessorTests: XCTestCase {
                 "name": "ask_question",
                 "args": [
                     "questions": [
-                        ["question": "Which option?", "options": ["A", "B"]],
+                        ["question": "Which option?", "options": ["A", "B"]] as [String: Any],
                     ],
                 ],
-            ],
+            ] as [String: Any],
         ], to: nil, now: t0)
         XCTAssertEqual(r1?.phase, .waiting)
         XCTAssertEqual(r1?.message, "2 options · ask_question")
@@ -126,7 +126,14 @@ final class HookProcessorTests: XCTestCase {
         XCTAssertEqual(HookProcessor.classifyCommand("swift test --filter Foo"), .runningTests)
         XCTAssertEqual(HookProcessor.classifyCommand("swift build -c release"), .building)
         XCTAssertEqual(HookProcessor.classifyCommand("git status --short"), .reviewing)
+        XCTAssertEqual(HookProcessor.classifyCommand("rg BarView Sources/"), .searching)
         XCTAssertEqual(HookProcessor.classifyCommand("ls -la"), .runningCommands)
+    }
+
+    func testSearchToolClassification() {
+        let (act, detail) = HookProcessor.classify(tool: "grep_search", args: ["query": "TouchBar"])
+        XCTAssertEqual(act, .searching)
+        XCTAssertEqual(detail, "TouchBar")
     }
 
     func testOutputJSONNeverBlocks() {

@@ -82,6 +82,7 @@ final class BrandWidget: Widget {
     private var phase: Phase = .offline
     private var showTopic = true
     private var showDots = true
+    private var lastModel: BarModel?
 
     override init(_ config: WidgetConfig) {
         super.init(config)
@@ -102,13 +103,26 @@ final class BrandWidget: Widget {
     required init?(coder: NSCoder) { fatalError() }
 
     override func adapt(to barWidth: CGFloat) {
-        compact = barWidth <= 760
+        let next = barWidth <= 760
+        guard next != compact else { recalcWidth(); return }
+        compact = next
+        if let m = lastModel {
+            applyTopic(m)
+        }
         recalcWidth()
+        setNeedsLayout()
+    }
+
+    private func applyTopic(_ model: BarModel) {
+        let isOff = model.phase == .offline
+        showTopic = config.isOn("topic") && !compact
+        let topicStr = showTopic ? (model.topic ?? (model.phase == .idle ? "Ready" : nil)) : nil
+        topicLayer.text = topicStr.map { NSAttributedString($0, font: Theme.topic, color: isOff ? Theme.tertiary : Theme.secondary) }
     }
 
     override func update(_ model: BarModel, animated: Bool) {
+        lastModel = model
         phase = model.phase
-        showTopic = config.isOn("topic") && !compact
         showDots = config.isOn("dots") && model.pages.count > 1
 
         let isOff = model.phase == .offline
@@ -117,8 +131,7 @@ final class BrandWidget: Widget {
         updateLogoMotion(model.phase)
 
         demoTag.isHidden = model.source != .demo
-        let topicStr = showTopic ? (model.topic ?? (model.phase == .idle ? "Ready" : nil)) : nil
-        topicLayer.text = topicStr.map { NSAttributedString($0, font: Theme.topic, color: isOff ? Theme.tertiary : Theme.secondary) }
+        applyTopic(model)
 
         while dotLayers.count < (showDots ? model.pages.count : 0) {
             let d = CAShapeLayer()
@@ -203,7 +216,6 @@ final class StatusWidget: Widget {
     private let titleLayer = TextLayer()
     private let detailLayer = TextLayer()
     private let timerLayer = TextLayer()
-    private let shimmer = CAGradientLayer()
     private var showDetail = true
     private var showTimer = true
     private var shimmerEnabled = true
@@ -226,16 +238,6 @@ final class StatusWidget: Widget {
         addSublayer(titleLayer)
         addSublayer(detailLayer)
         addSublayer(timerLayer)
-
-        shimmer.startPoint = CGPoint(x: 0, y: 0.5)
-        shimmer.endPoint = CGPoint(x: 1, y: 0.5)
-        shimmer.colors = [
-            NSColor.white.withAlphaComponent(0.0).cgColor,
-            NSColor.white.withAlphaComponent(0.22).cgColor,
-            NSColor.white.withAlphaComponent(0.0).cgColor,
-        ]
-        shimmer.locations = [0, 0.5, 1]
-        shimmer.isHidden = true
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -337,12 +339,17 @@ final class StatusWidget: Widget {
         halo.position = dot.position
         var x: CGFloat = 15
         let tmw = timerLayer.text?.textWidth ?? 0
-        let reserveTimer = tmw > 0 ? tmw + 9 : 0
-        let avail = max(bounds.width - x - reserveTimer, 20)
+        let canShowTimer = tmw > 0 && bounds.width >= x + tmw + 24
+        let reserveTimer = canShowTimer ? tmw + 9 : 0
+        let avail = max(bounds.width - x - reserveTimer, 0)
 
         let titleMax = min(titleLayer.text?.textWidth ?? 0, avail)
-        titleLayer.place(x: x, midY: midY, maxWidth: titleMax)
-        x += titleMax
+        if titleMax >= 8 {
+            titleLayer.place(x: x, midY: midY, maxWidth: titleMax)
+            x += titleMax
+        } else {
+            titleLayer.string = nil
+        }
 
         let remForDetail = max(bounds.width - x - reserveTimer - 8, 0)
         if let d = detailLayer.text, d.length > 0, remForDetail >= 28 {
@@ -354,9 +361,9 @@ final class StatusWidget: Widget {
             detailLayer.string = nil
         }
 
-        if tmw > 0 {
-            x += 9
-            timerLayer.place(x: x, midY: midY)
+        if canShowTimer {
+            let tx = min(x + 9, max(bounds.width - tmw, 15))
+            timerLayer.place(x: tx, midY: midY, maxWidth: max(bounds.width - tx, 0))
         } else {
             timerLayer.string = nil
         }
@@ -542,6 +549,7 @@ final class ProjectWidget: Widget {
     private let titleLayer = TextLayer()
     private let metaLayer = TextLayer()
     private var compact = false
+    private var lastModel: BarModel?
 
     override init(_ config: WidgetConfig) {
         super.init(config)
@@ -556,16 +564,16 @@ final class ProjectWidget: Widget {
     required init?(coder: NSCoder) { fatalError() }
 
     override func adapt(to barWidth: CGFloat) {
-        compact = config.isOn("compact") || barWidth <= 760
+        let next = config.isOn("compact") || barWidth <= 760
+        guard next != compact else { recalcWidth(); return }
+        compact = next
+        if let m = lastModel { applyMeta(m) }
         recalcWidth()
+        setNeedsLayout()
     }
 
-    override func update(_ model: BarModel, animated: Bool) {
-        guard let p = model.project else {
-            hasContent = false; preferredWidth = 0; return
-        }
-        hasContent = true
-        titleLayer.text = NSAttributedString(p.name, font: Theme.cardTitle, color: Theme.primary)
+    private func applyMeta(_ model: BarModel) {
+        guard let p = model.project else { metaLayer.text = nil; return }
         var metaParts: [String] = []
         if config.isOn("meta") && !compact {
             if let b = p.branch { metaParts.append(b) }
@@ -573,6 +581,16 @@ final class ProjectWidget: Widget {
         }
         let meta = metaParts.joined(separator: " · ")
         metaLayer.text = meta.isEmpty ? nil : NSAttributedString(meta, font: Theme.cardMeta, color: Theme.tertiary)
+    }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        lastModel = model
+        guard let p = model.project else {
+            hasContent = false; preferredWidth = 0; return
+        }
+        hasContent = true
+        titleLayer.text = NSAttributedString(p.name, font: Theme.cardTitle, color: Theme.primary)
+        applyMeta(model)
         recalcWidth()
         setNeedsLayout()
     }
@@ -670,14 +688,19 @@ final class ActionButtonWidget: Widget {
         iconLayer.contentsScale = Theme.scale
         if isApp {
             iconLayer.contents = BrandAssets.colorCGImage
-        } else {
-            labelLayer.text = NSAttributedString(config.isOn("label") ? "Finder" : "⌘", font: Theme.label, color: Theme.primary)
         }
         bg.addSublayer(iconLayer)
         bg.addSublayer(labelLayer)
         updateLabel()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        guard isApp else { return }
+        let isOff = model.phase == .offline
+        iconLayer.contents = isOff ? BrandAssets.dimmedCGImage : BrandAssets.colorCGImage
+        iconLayer.opacity = isOff ? 0.45 : 1.0
+    }
 
     private func updateLabel() {
         if isApp {

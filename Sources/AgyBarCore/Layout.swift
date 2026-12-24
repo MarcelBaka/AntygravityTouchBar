@@ -29,30 +29,30 @@ public enum WidgetKind: String, Codable, CaseIterable, Sendable {
 
     public var group: String {
         switch self {
-        case .brand, .status, .timer, .tools, .subagents, .model: return "Sesja (Native Hooks)"
-        case .project, .branch, .files, .openApp, .finder, .clock: return "Projekt & Akcje"
-        case .divider, .space, .flexSpace, .tokens: return "Układ & Opcjonalne"
+        case .brand, .status, .timer, .tools, .subagents, .model: return "Session (Native Hooks)"
+        case .project, .branch, .files, .openApp, .finder, .clock: return "Project & Actions"
+        case .divider, .space, .flexSpace, .tokens: return "Layout & Optional"
         }
     }
 
     public var summary: String {
         switch self {
-        case .brand: return "Logo aplikacji, skrót tematu i kropki pozostałych sesji."
-        case .status: return "Główny komunikat o aktywności agenta z Native Hooks."
-        case .timer: return "Czas bieżącej lub ostatniej tury (1 Hz tylko podczas pracy)."
-        case .tools: return "Liczba wywołań narzędzi w bieżącej turze."
-        case .subagents: return "Aktywni subagenci zgrupowani pod rootConversationId."
-        case .model: return "Nazwa aktywnego modelu z payloadu hooka."
-        case .tokens: return "Surowe tokeny z transcript.jsonl (domyślnie wyłączone)."
-        case .project: return "Nazwa projektu, branch Git i liczba zmienionych plików."
-        case .branch: return "Bieżąca gałąź Git (.git/HEAD bez procesu)."
-        case .files: return "Liczba zmienionych plików (git status, throttle 5 s)."
-        case .openApp: return "Przełącza do okna Antigravity.app."
-        case .finder: return "Otwiera katalog projektu w Finderze."
-        case .clock: return "Aktualna godzina (system / 24h / 12h)."
-        case .divider: return "Cienka linia oddzielająca widżety."
-        case .space: return "Stały odstęp."
-        case .flexSpace: return "Elastyczny odstęp dopychający kolejne widżety do prawej."
+        case .brand: return "App mark, short topic, and session page dots."
+        case .status: return "Primary agent activity readout from Native Hooks."
+        case .timer: return "Current or last turn duration (1 Hz only while active)."
+        case .tools: return "Number of tool calls in the current turn."
+        case .subagents: return "Active subagents grouped under rootConversationId."
+        case .model: return "Active model name reported in hook payloads."
+        case .tokens: return "Raw token counts from transcript.jsonl (disabled by default)."
+        case .project: return "Project name, Git branch, and changed file count."
+        case .branch: return "Current Git branch read from .git/HEAD (no subprocess)."
+        case .files: return "Changed file count via git status (throttled to 5 s)."
+        case .openApp: return "Brings Antigravity.app to the front."
+        case .finder: return "Opens the project folder in Finder."
+        case .clock: return "Current time (system / 24h / 12h)."
+        case .divider: return "Thin vertical hairline separating widgets."
+        case .space: return "Fixed horizontal gap."
+        case .flexSpace: return "Flexible spacer that pushes trailing widgets right."
         }
     }
 
@@ -62,22 +62,22 @@ public enum WidgetKind: String, Codable, CaseIterable, Sendable {
     public var options: [WidgetOption] {
         switch self {
         case .brand:
-            return [.toggle("topic", "Pokaż temat"), .toggle("dots", "Kropki sesji")]
+            return [.toggle("topic", "Show topic"), .toggle("dots", "Session dots")]
         case .status:
-            return [.toggle("detail", "Pokaż plik / komendę"), .toggle("timer", "Pokaż timer tury"), .toggle("shimmer", "Delikatny shimmer")]
+            return [.toggle("detail", "Show file / command"), .toggle("timer", "Show turn timer"), .toggle("shimmer", "Subtle pulse")]
         case .project:
-            return [.toggle("meta", "Branch i pliki"), .toggle("compact", "Tryb kompaktowy", on: false)]
+            return [.toggle("meta", "Branch & files"), .toggle("compact", "Compact mode", on: false)]
         case .model:
-            return [.toggle("icon", "Ikona Gemini"), .toggle("compact", "Krótka nazwa", on: false)]
+            return [.toggle("icon", "Gemini mark"), .toggle("compact", "Short name", on: false)]
         case .openApp, .finder:
-            return [.toggle("label", "Pokaż etykietę", on: false)]
+            return [.toggle("label", "Show label", on: false)]
         case .clock:
             return [WidgetOption("format", "Format", [.init("24h", "24h"), .init("12h", "12h"), .init("system", "System")]),
-                    .toggle("date", "Dzień tygodnia", on: false)]
+                    .toggle("date", "Weekday", on: false)]
         case .space:
-            return [WidgetOption("size", "Szerokość", [.init("medium", "Medium"), .init("small", "Small"), .init("large", "Large")])]
+            return [WidgetOption("size", "Width", [.init("medium", "Medium"), .init("small", "Small"), .init("large", "Large")])]
         case .timer, .tools, .subagents, .branch, .files, .tokens:
-            return [.toggle("icon", "Ikona")]
+            return [.toggle("icon", "Show icon")]
         case .divider, .flexSpace:
             return []
         }
@@ -188,6 +188,16 @@ public struct BarLayout: Codable, Equatable, Sendable {
 
     public func contains(_ kind: WidgetKind) -> Bool { widgets.contains { $0.kind == kind } }
     public func canInsert(_ kind: WidgetKind) -> Bool { kind.isRepeatable || !contains(kind) }
+
+    public func matches(_ other: BarLayout) -> Bool {
+        guard widgets.count == other.widgets.count else { return false }
+        return zip(widgets, other.widgets).allSatisfy { lhs, rhs in
+            guard lhs.kind == rhs.kind else { return false }
+            return lhs.kind.options.allSatisfy { opt in
+                lhs.value(opt.key) == rhs.value(opt.key)
+            }
+        }
+    }
 
     public mutating func insert(_ widget: WidgetConfig, at index: Int) {
         guard widget.kind.isRepeatable || !widgets.contains(where: { $0.kind == widget.kind && $0.id != widget.id }) else { return }

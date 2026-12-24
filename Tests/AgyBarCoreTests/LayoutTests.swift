@@ -36,4 +36,12 @@ final class LayoutTests: XCTestCase {
             XCTAssertEqual(decoded, preset.layout, "Preset \(preset.name) failed round-trip")
         }
     }
+
+    func testMatchesComparesKindsAndEffectiveOptions() {
+        let base = BarLayout([WidgetConfig(.brand, options: ["topic": "on"]), WidgetConfig(.status)])
+        let sameEffective = BarLayout([WidgetConfig(.brand), WidgetConfig(.status, options: ["detail": "on"])])
+        let changedOption = BarLayout([WidgetConfig(.brand, options: ["topic": "off"]), WidgetConfig(.status)])
+        XCTAssertTrue(base.matches(sameEffective))
+        XCTAssertFalse(base.matches(changedOption))
+    }
 }

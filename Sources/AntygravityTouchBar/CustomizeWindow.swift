@@ -1,15 +1,52 @@
 import AppKit
 import AgyBarCore
 
+private extension NSPasteboard.PasteboardType {
+    static let widgetDrag = NSPasteboard.PasteboardType("com.antygravitytouchbar.widget-drag")
+}
+
+private struct DragPayload {
+    enum Source {
+        case existing(id: String)
+        case palette(kind: WidgetKind)
+    }
+    let source: Source
+
+    var rawValue: String {
+        switch source {
+        case .existing(let id): return "id:\(id)"
+        case .palette(let kind): return "kind:\(kind.rawValue)"
+        }
+    }
+
+    init?(rawValue: String) {
+        if rawValue.hasPrefix("id:") {
+            let id = String(rawValue.dropFirst(3))
+            guard !id.isEmpty else { return nil }
+            source = .existing(id: id)
+        } else if rawValue.hasPrefix("kind:") {
+            let raw = String(rawValue.dropFirst(5))
+            guard let kind = WidgetKind(rawValue: raw) else { return nil }
+            source = .palette(kind: kind)
+        } else {
+            return nil
+        }
+    }
+
+    init(_ source: Source) {
+        self.source = source
+    }
+}
+
 final class CustomizeWindow: NSWindow {
     var onChange: ((BarLayout) -> Void)?
     var onFinish: ((BarLayout?) -> Void)?
     private let editor: CustomizeView
 
-    init(layout: BarLayout, barWidth: CGFloat) {
-        editor = CustomizeView(layout: layout, barWidth: barWidth)
+    init(layout: BarLayout, barWidth: CGFloat, liveModel: BarModel? = nil) {
+        editor = CustomizeView(layout: layout, barWidth: barWidth, liveModel: liveModel)
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 1080, height: 540),
+            contentRect: NSRect(x: 0, y: 0, width: 1080, height: 556),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -39,24 +76,184 @@ final class CustomizeWindow: NSWindow {
     }
 }
 
+private final class DraggableChipButton: NSButton, NSDraggingSource {
+    let payload: DragPayload
+    var onClick: (() -> Void)?
+    private var downPoint: NSPoint?
+    private var didDrag = false
+
+    init(title: String, payload: DragPayload) {
+        self.payload = payload
+        super.init(frame: .zero)
+        self.title = title
+        bezelStyle = .rounded
+        controlSize = .small
+        setButtonType(.pushOnPushOff)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        switch payload.source {
+        case .existing: return .move
+        case .palette: return .copy
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        downPoint = convert(event.locationInWindow, from: nil)
+        didDrag = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let downPoint, !didDrag else { return }
+        let cur = convert(event.locationInWindow, from: nil)
+        if hypot(cur.x - downPoint.x, cur.y - downPoint.y) < 4 { return }
+        didDrag = true
+
+        let pbItem = NSPasteboardItem()
+        pbItem.setString(payload.rawValue, forType: .widgetDrag)
+        let dragItem = NSDraggingItem(pasteboardWriter: pbItem)
+
+        if let rep = bitmapImageRepForCachingDisplay(in: bounds) {
+            cacheDisplay(in: bounds, to: rep)
+            let img = NSImage(size: bounds.size)
+            img.addRepresentation(rep)
+            dragItem.setDraggingFrame(bounds, contents: img)
+        } else {
+            dragItem.setDraggingFrame(bounds, contents: nil)
+        }
+        beginDraggingSession(with: [dragItem], event: event, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { downPoint = nil; didDrag = false }
+        if !didDrag { onClick?() }
+    }
+}
+
+private final class DropChipStripView: NSView {
+    var onDropPayload: ((DragPayload, Int) -> Void)?
+    let stack = NSStackView()
+    private let indicator = NSView()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        registerForDraggedTypes([.widgetDrag])
+
+        stack.orientation = .horizontal
+        stack.spacing = 6
+        stack.alignment = .centerY
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 26),
+        ])
+
+        indicator.wantsLayer = true
+        indicator.layer?.backgroundColor = Theme.working.cgColor
+        indicator.layer?.cornerRadius = 1
+        indicator.isHidden = true
+        addSubview(indicator)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func insertionIndex(at point: NSPoint) -> (index: Int, x: CGFloat) {
+        let views = stack.arrangedSubviews
+        guard !views.isEmpty else { return (0, 0) }
+        for (i, v) in views.enumerated() {
+            let f = v.convert(v.bounds, to: self)
+            if point.x < f.midX {
+                return (i, max(f.minX - 3, 0))
+            }
+        }
+        let last = views[views.count - 1].convert(views[views.count - 1].bounds, to: self)
+        return (views.count, last.maxX + 3)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        return updateIndicator(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        return updateIndicator(sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        indicator.isHidden = true
+    }
+
+    private func updateIndicator(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let raw = sender.draggingPasteboard.string(forType: .widgetDrag),
+              let payload = DragPayload(rawValue: raw) else {
+            indicator.isHidden = true
+            return []
+        }
+        let p = convert(sender.draggingLocation, from: nil)
+        let (_, x) = insertionIndex(at: p)
+        indicator.frame = NSRect(x: x - 1, y: 2, width: 2, height: max(bounds.height - 4, 18))
+        indicator.isHidden = false
+        switch payload.source {
+        case .existing: return .move
+        case .palette: return .copy
+        }
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        indicator.isHidden = true
+        guard let raw = sender.draggingPasteboard.string(forType: .widgetDrag),
+              let payload = DragPayload(rawValue: raw) else { return false }
+        let p = convert(sender.draggingLocation, from: nil)
+        let (idx, _) = insertionIndex(at: p)
+        onDropPayload?(payload, idx)
+        return true
+    }
+}
+
 final class CustomizeView: NSView {
     var onChange: ((BarLayout) -> Void)?
     var onDone: ((BarLayout) -> Void)?
     var onCancel: (() -> Void)?
 
+    private enum PreviewSample {
+        case live, working, waiting, completed, error
+
+        var title: String {
+            switch self {
+            case .live: return "Live"
+            case .working: return "Working"
+            case .waiting: return "Waiting"
+            case .completed: return "Done"
+            case .error: return "Error"
+            }
+        }
+    }
+
     private var layoutState: BarLayout
+    private let liveModel: BarModel?
+    private let previewSamples: [PreviewSample]
+    private var selectedSample: PreviewSample
     private let previewBar: BarView
     private var selectedId: String?
     private let inspectorStack = NSStackView()
     private let inspectorTitle = NSTextField(labelWithString: "")
     private let inspectorDesc = NSTextField(wrappingLabelWithString: "")
-    private let barChipRow = NSStackView()
+    private let dropStrip = DropChipStripView()
 
-    init(layout: BarLayout, barWidth: CGFloat) {
+    init(layout: BarLayout, barWidth: CGFloat, liveModel: BarModel? = nil) {
         self.layoutState = layout
+        self.liveModel = liveModel
+        self.previewSamples = liveModel != nil ? [.live, .working, .waiting, .completed, .error] : [.working, .waiting, .completed, .error]
+        self.selectedSample = liveModel != nil ? .live : .working
         self.selectedId = layout.widgets.first(where: { $0.kind == .status })?.id ?? layout.widgets.first?.id
         self.previewBar = BarView(frame: NSRect(x: 0, y: 0, width: min(barWidth, 990), height: Theme.height))
-        super.init(frame: NSRect(x: 0, y: 0, width: 1080, height: 540))
+        super.init(frame: NSRect(x: 0, y: 0, width: 1080, height: 556))
         appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
         layer?.backgroundColor = Theme.windowBackground.cgColor
@@ -65,6 +262,25 @@ final class CustomizeView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private func currentPreviewModel() -> BarModel {
+        let now = Date()
+        switch selectedSample {
+        case .live:
+            return liveModel ?? Snapshot.sampleWorkingModel(now: now)
+        case .working:
+            return Snapshot.sampleWorkingModel(now: now)
+        case .waiting:
+            let proj = ProjectModel(name: "antygravity-tb", path: NSHomeDirectory(), branch: "main", changedFiles: 3)
+            return BarModel(phase: .waiting, message: "2 options · ask_question", phaseSince: now.addingTimeInterval(-12), turnStartedAt: now.addingTimeInterval(-12), project: proj, source: .live, topic: "Auth refactor")
+        case .completed:
+            let proj = ProjectModel(name: "antygravity-tb", path: NSHomeDirectory(), branch: "main", changedFiles: 3)
+            return BarModel(phase: .completed, lastTurnDuration: 84, project: proj, source: .live, topic: "Fix tests")
+        case .error:
+            let proj = ProjectModel(name: "antygravity-tb", path: NSHomeDirectory(), branch: "main", changedFiles: 3)
+            return BarModel(phase: .error, message: "Max invocations", project: proj, source: .live, topic: "Build script")
+        }
+    }
 
     private func buildUI() {
         let root = NSStackView()
@@ -89,8 +305,7 @@ final class CustomizeView: NSView {
         titleLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
         titleLbl.textColor = Theme.primary
         header.addArrangedSubview(titleLbl)
-        let spacer = NSView()
-        header.addArrangedSubview(spacer)
+        header.addArrangedSubview(NSView())
 
         for (i, preset) in BarLayout.presets.enumerated() {
             let b = NSButton(title: preset.name, target: self, action: #selector(applyPreset(_:)))
@@ -118,14 +333,30 @@ final class CustomizeView: NSView {
             liveStack.bottomAnchor.constraint(equalTo: liveBox.bottomAnchor),
         ])
 
-        let liveHint = NSTextField(labelWithString: "PODGLĄD NA ŻYWO (kliknij widżet poniżej, aby edytować opcje, przesuwać ◀ ▶ lub usunąć)")
+        let previewTopRow = NSStackView()
+        previewTopRow.orientation = .horizontal
+        previewTopRow.alignment = .centerY
+        let liveHint = NSTextField(labelWithString: "LIVE PREVIEW — drag widgets to reorder or drag from the palette below (or click to inspect)")
         liveHint.font = .systemFont(ofSize: 10.5, weight: .medium)
         liveHint.textColor = Theme.tertiary
-        liveStack.addArrangedSubview(liveHint)
+        previewTopRow.addArrangedSubview(liveHint)
+        previewTopRow.addArrangedSubview(NSView())
+
+        let sampleSeg = NSSegmentedControl(
+            labels: previewSamples.map(\.title),
+            trackingMode: .selectOne,
+            target: self,
+            action: #selector(sampleChanged(_:))
+        )
+        sampleSeg.controlSize = .small
+        sampleSeg.selectedSegment = previewSamples.firstIndex(of: selectedSample) ?? 0
+        previewTopRow.addArrangedSubview(sampleSeg)
+        liveStack.addArrangedSubview(previewTopRow)
+        previewTopRow.widthAnchor.constraint(equalTo: liveStack.widthAnchor, constant: -32).isActive = true
 
         previewBar.barLayout = layoutState
         previewBar.isInteractive = false
-        previewBar.render(Snapshot.sampleWorkingModel(), animated: false)
+        previewBar.render(currentPreviewModel(), animated: false)
         previewBar.translatesAutoresizingMaskIntoConstraints = false
         previewBar.heightAnchor.constraint(equalToConstant: Theme.height).isActive = true
         previewBar.wantsLayer = true
@@ -135,9 +366,10 @@ final class CustomizeView: NSView {
         liveStack.addArrangedSubview(previewBar)
         previewBar.widthAnchor.constraint(equalTo: liveStack.widthAnchor, constant: -32).isActive = true
 
-        barChipRow.orientation = .horizontal
-        barChipRow.spacing = 6
-        liveStack.addArrangedSubview(barChipRow)
+        dropStrip.translatesAutoresizingMaskIntoConstraints = false
+        dropStrip.onDropPayload = { [weak self] payload, idx in self?.handleDrop(payload, at: idx) }
+        liveStack.addArrangedSubview(dropStrip)
+        dropStrip.widthAnchor.constraint(equalTo: liveStack.widthAnchor, constant: -32).isActive = true
 
         root.addArrangedSubview(liveBox)
         liveBox.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -48).isActive = true
@@ -163,12 +395,12 @@ final class CustomizeView: NSView {
             palStack.bottomAnchor.constraint(equalTo: paletteCard.bottomAnchor),
         ])
 
-        let palTitle = NSTextField(labelWithString: "PALETA WIDŻETÓW (v1 — prawdziwe dane z Antigravity App)")
+        let palTitle = NSTextField(labelWithString: "WIDGET PALETTE (v1 — real data from Antigravity App)")
         palTitle.font = .systemFont(ofSize: 10, weight: .bold)
         palTitle.textColor = Theme.working
         palStack.addArrangedSubview(palTitle)
 
-        let groups = ["Sesja (Native Hooks)", "Projekt & Akcje", "Układ & Opcjonalne"]
+        let groups = ["Session (Native Hooks)", "Project & Actions", "Layout & Optional"]
         for g in groups {
             let lbl = NSTextField(labelWithString: g)
             lbl.font = .systemFont(ofSize: 10.5, weight: .semibold)
@@ -178,22 +410,21 @@ final class CustomizeView: NSView {
             row.orientation = .horizontal
             row.spacing = 5
             for kind in WidgetKind.allCases where kind.group == g {
-                let b = NSButton(title: "+ \(kind.title)", target: self, action: #selector(addWidget(_:)))
-                b.identifier = NSUserInterfaceItemIdentifier(kind.rawValue)
-                b.bezelStyle = .rounded
-                b.controlSize = .small
-                row.addArrangedSubview(b)
+                let chip = DraggableChipButton(title: "+ \(kind.title)", payload: DragPayload(.palette(kind: kind)))
+                chip.setButtonType(.momentaryPushIn)
+                chip.onClick = { [weak self] in self?.addWidget(kind: kind) }
+                row.addArrangedSubview(chip)
             }
             palStack.addArrangedSubview(row)
         }
 
-        let disLbl = NSTextField(labelWithString: "Niedostępne w Antigravity App v1 (wymagają agy CLI statusLine)")
+        let disLbl = NSTextField(labelWithString: "Unavailable in Antigravity App v1 (require agy CLI statusLine)")
         disLbl.font = .systemFont(ofSize: 10.5, weight: .semibold)
         disLbl.textColor = Theme.tertiary
         palStack.addArrangedSubview(disLbl)
         let disRow = NSStackView()
         disRow.orientation = .horizontal
-        disRow.spacing = 8
+        disRow.spacing = 6
         for name in ["5h Limit", "Weekly Limit", "Context %", "Cost $"] {
             let b = NSButton(title: name, target: nil, action: nil)
             b.isEnabled = false
@@ -203,7 +434,7 @@ final class CustomizeView: NSView {
         }
         palStack.addArrangedSubview(disRow)
 
-        let note = NSTextField(labelWithString: "* Session Tokens czyta opcjonalnie nieudokumentowany schemat transcript.jsonl.")
+        let note = NSTextField(labelWithString: "* Session Tokens optionally reads the undocumented transcript.jsonl schema.")
         note.font = .systemFont(ofSize: 9.5)
         note.textColor = Theme.tertiary
         palStack.addArrangedSubview(note)
@@ -235,7 +466,7 @@ final class CustomizeView: NSView {
         let footer = NSStackView()
         footer.orientation = .horizontal
         footer.alignment = .centerY
-        let fHint = NSTextField(labelWithString: "Zmiany widać od razu na Touch Barze · Cancel przywraca poprzedni układ")
+        let fHint = NSTextField(labelWithString: "Changes update the Touch Bar immediately · Cancel restores your previous layout")
         fHint.font = .systemFont(ofSize: 11)
         fHint.textColor = Theme.tertiary
         footer.addArrangedSubview(fHint)
@@ -263,31 +494,62 @@ final class CustomizeView: NSView {
 
     private func refresh() {
         previewBar.barLayout = layoutState
-        previewBar.render(Snapshot.sampleWorkingModel(), animated: false)
+        previewBar.render(currentPreviewModel(), animated: false)
         onChange?(layoutState)
 
-        for v in barChipRow.arrangedSubviews { barChipRow.removeArrangedSubview(v); v.removeFromSuperview() }
+        for v in dropStrip.stack.arrangedSubviews {
+            dropStrip.stack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
         for w in layoutState.widgets {
-            let b = NSButton(title: w.kind.title, target: self, action: #selector(selectWidget(_:)))
-            b.identifier = NSUserInterfaceItemIdentifier(w.id)
-            b.bezelStyle = .rounded
-            b.controlSize = .small
-            b.state = (w.id == selectedId) ? .on : .off
-            barChipRow.addArrangedSubview(b)
+            let chip = DraggableChipButton(title: w.kind.title, payload: DragPayload(.existing(id: w.id)))
+            chip.state = (w.id == selectedId) ? .on : .off
+            chip.onClick = { [weak self] in
+                self?.selectedId = w.id
+                self?.refresh()
+            }
+            dropStrip.stack.addArrangedSubview(chip)
         }
         rebuildInspector()
+    }
+
+    private func handleDrop(_ payload: DragPayload, at rawIndex: Int) {
+        switch payload.source {
+        case .existing(let id):
+            guard let from = layoutState.widgets.firstIndex(where: { $0.id == id }) else { return }
+            let moved = layoutState.widgets.remove(at: from)
+            let adjusted = from < rawIndex ? rawIndex - 1 : rawIndex
+            let target = min(max(adjusted, 0), layoutState.widgets.count)
+            layoutState.widgets.insert(moved, at: target)
+            selectedId = moved.id
+            refresh()
+        case .palette(let kind):
+            guard layoutState.canInsert(kind) else { NSSound.beep(); return }
+            let wc = WidgetConfig(kind)
+            layoutState.insert(wc, at: rawIndex)
+            selectedId = wc.id
+            refresh()
+        }
+    }
+
+    private func addWidget(kind: WidgetKind) {
+        guard layoutState.canInsert(kind) else { NSSound.beep(); return }
+        let wc = WidgetConfig(kind)
+        layoutState.insert(wc, at: layoutState.widgets.count)
+        selectedId = wc.id
+        refresh()
     }
 
     private func rebuildInspector() {
         for v in inspectorStack.arrangedSubviews { inspectorStack.removeArrangedSubview(v); v.removeFromSuperview() }
         guard let id = selectedId, let w = layoutState.widgets.first(where: { $0.id == id }) else {
-            inspectorTitle.stringValue = "INSPEKTOR"
-            inspectorDesc.stringValue = "Wybierz widżet z paska powyżej."
+            inspectorTitle.stringValue = "INSPECTOR"
+            inspectorDesc.stringValue = "Select a widget from the bar above."
             inspectorStack.addArrangedSubview(inspectorTitle)
             inspectorStack.addArrangedSubview(inspectorDesc)
             return
         }
-        inspectorTitle.stringValue = "INSPEKTOR · \(w.kind.title.uppercased())"
+        inspectorTitle.stringValue = "INSPECTOR · \(w.kind.title.uppercased())"
         inspectorDesc.stringValue = w.kind.summary
         inspectorStack.addArrangedSubview(inspectorTitle)
         inspectorStack.addArrangedSubview(inspectorDesc)
@@ -328,23 +590,16 @@ final class CustomizeView: NSView {
         inspectorStack.addArrangedSubview(nav)
     }
 
+    @objc private func sampleChanged(_ sender: NSSegmentedControl) {
+        let idx = sender.selectedSegment
+        guard previewSamples.indices.contains(idx) else { return }
+        selectedSample = previewSamples[idx]
+        previewBar.render(currentPreviewModel(), animated: false)
+    }
+
     @objc private func applyPreset(_ sender: NSButton) {
         layoutState = BarLayout.presets[sender.tag].layout
         selectedId = layoutState.widgets.first?.id
-        refresh()
-    }
-
-    @objc private func addWidget(_ sender: NSButton) {
-        guard let raw = sender.identifier?.rawValue, let kind = WidgetKind(rawValue: raw) else { return }
-        guard layoutState.canInsert(kind) else { NSSound.beep(); return }
-        let wc = WidgetConfig(kind)
-        layoutState.insert(wc, at: layoutState.widgets.count)
-        selectedId = wc.id
-        refresh()
-    }
-
-    @objc private func selectWidget(_ sender: NSButton) {
-        selectedId = sender.identifier?.rawValue
         refresh()
     }
 

@@ -115,6 +115,9 @@ final class AntygravityMonitor {
         ordered = []
         pinnedRootId = nil
         pinnedAt = nil
+        Store.clearSessions()
+        transcript.prune(keeping: [])
+        git.prune(keeping: [])
         rebuild()
     }
 
@@ -146,6 +149,11 @@ final class AntygravityMonitor {
             result = BarModel(phase: .offline, phaseSince: now, source: .none)
         }
 
+        let activeTranscripts = Set(ordered.flatMap { [$0.primary.transcriptPath, $0.urgentRecord?.transcriptPath] }.compactMap { $0 })
+        transcript.prune(keeping: activeTranscripts)
+        let activeRoots = Set(ordered.compactMap { $0.primary.cwd.isEmpty ? nil : git.cachedRoot(for: $0.primary.cwd) })
+        git.prune(keeping: activeRoots)
+
         if let p = result.project, result.phase != .offline {
             git.refreshChanges(for: p.path)
         }
@@ -158,6 +166,7 @@ final class AntygravityMonitor {
 
     private func buildModel(for group: SessionAggregator.Group, index: Int, now: Date) -> BarModel {
         let r = group.primary
+        let urgent = group.urgentRecord
         var proj: ProjectModel?
         if !r.cwd.isEmpty {
             let info = git.info(for: r.cwd)
@@ -166,18 +175,25 @@ final class AntygravityMonitor {
         let toks = (readTranscriptTokens ? r.transcriptPath.flatMap { transcript.tokens(path: $0) } : nil)
         let waitingOthers = ordered.filter { $0.rootConversationId != group.rootConversationId && $0.effectivePhase == .waiting }.count
 
+        let displayActivity: Activity? = (group.effectivePhase == .working && r.phase == .idle) ? (urgent?.activity ?? r.activity) : r.activity
+        let displayDetail: String? = (group.effectivePhase == .working && r.phase == .idle) ? (urgent?.detail ?? r.detail) : (urgent?.detail ?? r.detail)
+        let displayMessage: String? = urgent?.message ?? r.message
+        let displayTurnStart: Date? = (group.effectivePhase == .working || group.effectivePhase == .waiting)
+            ? (urgent?.turnStartedAt ?? r.turnStartedAt)
+            : nil
+
         return BarModel(
             phase: group.effectivePhase,
-            activity: r.activity,
-            detail: r.detail,
-            message: r.message,
+            activity: displayActivity,
+            detail: displayDetail,
+            message: displayMessage,
             phaseSince: group.effectivePhaseSince,
-            turnStartedAt: group.effectivePhase == .working || group.effectivePhase == .waiting ? r.turnStartedAt : nil,
+            turnStartedAt: displayTurnStart,
             lastTurnDuration: r.lastTurnDuration,
             toolCount: r.toolCount,
             activeSubagents: group.activeSubagents,
             project: proj,
-            conversationId: r.conversationId,
+            conversationId: urgent?.conversationId ?? r.conversationId,
             rootConversationId: group.rootConversationId,
             sessionCount: ordered.count,
             source: .live,
@@ -193,8 +209,13 @@ final class AntygravityMonitor {
     private func scheduleTimeTransition(_ m: BarModel, now: Date) {
         timeWork?.cancel()
         var candidates: [Date] = []
-        if m.phase == .completed { candidates.append(m.phaseSince.addingTimeInterval(SessionAggregator.completedDecay)) }
-        if m.phase == .canceled { candidates.append(m.phaseSince.addingTimeInterval(SessionAggregator.canceledDecay)) }
+        for g in ordered {
+            let rec = g.primary
+            if g.effectivePhase == .completed { candidates.append(g.effectivePhaseSince.addingTimeInterval(SessionAggregator.completedDecay)) }
+            if g.effectivePhase == .canceled { candidates.append(g.effectivePhaseSince.addingTimeInterval(SessionAggregator.canceledDecay)) }
+            if g.effectivePhase == .working { candidates.append((g.urgentRecord ?? rec).updatedAt.addingTimeInterval(SessionAggregator.workingStaleTTL)) }
+            if g.effectivePhase == .waiting { candidates.append((g.urgentRecord ?? rec).updatedAt.addingTimeInterval(SessionAggregator.waitingStaleTTL)) }
+        }
         if let at = pinnedAt { candidates.append(at.addingTimeInterval(Self.pinDuration)) }
         guard let next = candidates.filter({ $0 > now }).min() else { return }
         let work = DispatchWorkItem { [weak self] in self?.rebuild() }
@@ -209,20 +230,42 @@ final class GitInspector {
 
     private var changes: [String: Int] = [:]
     private var lastRun: [String: Date] = [:]
+    private var rootCache: [String: (root: String?, at: Date)] = [:]
     private var running = Set<String>()
     private var trailing = Set<String>()
     private let queue = DispatchQueue(label: "com.antygravitytouchbar.git", qos: .utility)
     static let throttle: TimeInterval = 5
+    static let rootCacheTTL: TimeInterval = 15
+
+    func prune(keeping activeRoots: Set<String>) {
+        changes = changes.filter { activeRoots.contains($0.key) }
+        lastRun = lastRun.filter { activeRoots.contains($0.key) }
+        let now = Date()
+        rootCache = rootCache.filter { (_, val) in
+            if let root = val.root { return activeRoots.contains(root) }
+            return now.timeIntervalSince(val.at) < Self.rootCacheTTL
+        }
+    }
+
+    func cachedRoot(for path: String) -> String? {
+        let now = Date()
+        if let hit = rootCache[path], now.timeIntervalSince(hit.at) < Self.rootCacheTTL {
+            return hit.root
+        }
+        let found = Self.repoRoot(for: path)
+        rootCache[path] = (found, now)
+        return found
+    }
 
     func info(for path: String) -> Info {
-        guard let root = Self.repoRoot(for: path) else {
+        guard let root = cachedRoot(for: path) else {
             return Info(name: (path as NSString).lastPathComponent, branch: nil, changedFiles: nil)
         }
         return Info(name: (root as NSString).lastPathComponent, branch: Self.branch(root: root), changedFiles: changes[root])
     }
 
     func refreshChanges(for path: String) {
-        guard let root = Self.repoRoot(for: path) else { return }
+        guard let root = cachedRoot(for: path) else { return }
         if running.contains(root) { trailing.insert(root); return }
         let since = lastRun[root].map { Date().timeIntervalSince($0) } ?? .infinity
         if since < Self.throttle {

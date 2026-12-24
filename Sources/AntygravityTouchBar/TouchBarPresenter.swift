@@ -62,6 +62,12 @@ final class TouchBarPresenter: NSObject, NSTouchBarDelegate {
     func install() {
         guard isAvailable else { return }
         showsCloseBox?(true)
+        if let existing = trayItem {
+            if let (sel, fn) = classMethod(NSTouchBarItem.self, "removeSystemTrayItem:", as: ItemFn.self) {
+                fn(NSTouchBarItem.self, sel, existing)
+            }
+            trayItem = nil
+        }
         let item = NSCustomTouchBarItem(identifier: Self.trayItemID)
         trayView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([trayView.widthAnchor.constraint(equalToConstant: Theme.trayWidth)])
@@ -82,6 +88,7 @@ final class TouchBarPresenter: NSObject, NSTouchBarDelegate {
     }
 
     func refreshPlacement() {
+        applyWidth()
         guard isAvailable, isPresented else { return }
         if let (sel, fn) = classMethod(NSTouchBar.self, "dismissSystemModalTouchBar:", as: TouchBarFn.self) {
             fn(NSTouchBar.self, sel, touchBar)

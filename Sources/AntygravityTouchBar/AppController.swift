@@ -80,7 +80,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             offlineWork?.cancel()
             if new.phase == .offline && settings.hideWhenOffline {
                 let work = DispatchWorkItem { [weak self] in
-                    if self?.model.phase == .offline { self?.presenter.minimize() }
+                    guard let self, self.model.phase == .offline, self.settings.hideWhenOffline else { return }
+                    self.presenter.minimize()
                 }
                 offlineWork = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
@@ -130,7 +131,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showPreview(_ on: Bool) {
         if on {
             if preview == nil {
-                let p = PreviewPanel()
+                let width = settings.showControlStrip ? Theme.compactWidth : Theme.fullWidth
+                let p = PreviewPanel(barWidth: width)
                 p.onClose = { [weak self] in self?.showPreview(false) }
                 configure(p.barView)
                 preview = p
@@ -180,7 +182,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (i, preset) in BarLayout.presets.enumerated() {
             let item = add(presets, preset.name, #selector(menuApplyPreset(_:)))
             item.representedObject = i
-            item.state = preset.layout.widgets.map(\.kind) == current.widgets.map(\.kind) ? .on : .off
+            item.state = preset.layout.matches(current) ? .on : .off
         }
         submenu(menu, "Layout", presets)
 
@@ -260,10 +262,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.showControlStrip.toggle()
         presenter.showControlStrip = settings.showControlStrip
         presenter.refreshPlacement()
+        preview?.setBarWidth(settings.showControlStrip ? Theme.compactWidth : Theme.fullWidth)
     }
 
     @objc private func menuToggleLogin() {
-        do { try LoginItem.toggle() } catch { NSSound.beep() }
+        do {
+            try LoginItem.toggle()
+        } catch {
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert(error: error)
+            alert.runModal()
+        }
     }
 
     @objc private func menuApplyPreset(_ sender: NSMenuItem) {
@@ -280,7 +289,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func menuCustomize() {
         if let customizer { customizer.present(); return }
         let original = settings.layout
-        let win = CustomizeWindow(layout: original, barWidth: presenter.isAvailable ? presenter.barView.bounds.width : PreviewPanel.barWidth)
+        let barWidth = presenter.isAvailable ? max(presenter.barView.bounds.width, Theme.compactWidth) : (preview?.currentBarWidth ?? (settings.showControlStrip ? Theme.compactWidth : Theme.fullWidth))
+        let initialModel = model.phase == .offline ? nil : model
+        let win = CustomizeWindow(layout: original, barWidth: barWidth, liveModel: initialModel)
         win.onChange = { [weak self] l in self?.setLayout(l, save: false) }
         win.onFinish = { [weak self] l in
             guard let self else { return }
@@ -315,13 +326,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do { try Installer.install(helperPath: helper) } catch { NSAlert(error: error).runModal() }
+        do {
+            try Installer.install(helperPath: helper)
+            let done = NSAlert()
+            done.messageText = "Plugin installed"
+            done.informativeText = "If live events do not appear in the next turn, reload plugins or restart Antigravity App. You can verify incoming events with `agytb status`."
+            done.runModal()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
     }
 
     @objc private func menuUninstall() {
         let alert = NSAlert()
         alert.messageText = "Disconnect Antigravity plugin?"
-        alert.informativeText = "Saves a backup and removes only ~/.gemini/config/plugins/antygravity-touch-bar/. Your other hooks and plugins stay untouched."
+        let displayPath = Installer.pluginDirectoryURL.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        alert.informativeText = "Saves a backup and removes only \(displayPath). Your other hooks and plugins stay untouched."
         alert.addButton(withTitle: "Disconnect")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)

@@ -107,21 +107,31 @@ final class TextLayer: CATextLayer {
 
     private func fitted(to maxWidth: CGFloat) -> NSAttributedString? {
         guard let text, text.textWidth > maxWidth else { return text }
+        guard maxWidth > 0, text.length > 0 else { return nil }
         let lastIdx = max(text.length - 1, 0)
         let font = (text.attribute(.font, at: lastIdx, effectiveRange: nil) as? NSFont) ?? Theme.status
         let color = (text.attribute(.foregroundColor, at: lastIdx, effectiveRange: nil) as? NSColor) ?? Theme.primary
         let ellipsis = NSAttributedString("…", font: font, color: color)
-        var n = text.length
-        while n > 0 {
-            n -= 1
-            let candidate = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: 0, length: n)))
-            while candidate.string.hasSuffix(" ") {
-                candidate.deleteCharacters(in: NSRange(location: candidate.length - 1, length: 1))
-            }
+        let chars = Array(text.string)
+        // Binary search on Character (extended grapheme cluster) boundaries so emoji/accents never split.
+        var lo = 0
+        var hi = chars.count
+        var best: NSAttributedString?
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            var prefix = String(chars[0..<mid])
+            while prefix.hasSuffix(" ") { prefix.removeLast() }
+            let utf16Len = (prefix as NSString).length
+            let candidate = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: 0, length: utf16Len)))
             candidate.append(ellipsis)
-            if candidate.textWidth <= maxWidth { return n == 0 ? nil : candidate }
+            if candidate.textWidth <= maxWidth {
+                best = prefix.isEmpty ? nil : candidate
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
         }
-        return nil
+        return best
     }
 
     func place(x: CGFloat, midY: CGFloat, maxWidth: CGFloat? = nil) {
@@ -190,18 +200,28 @@ enum Format {
         return "\(s)s"
     }
 
+    private static var clockFormatters: [String: DateFormatter] = [:]
+
     static func clock(_ date: Date, format: String, showDate: Bool) -> String {
-        let f = DateFormatter()
-        if showDate {
-            f.setLocalizedDateFormatFromTemplate(format == "12h" ? "EEE h:mm a" : (format == "24h" ? "EEE HH:mm" : "EEE j:mm"))
+        let key = "\(format)|\(showDate)|\(Locale.current.identifier)"
+        let f: DateFormatter
+        if let cached = clockFormatters[key] {
+            f = cached
         } else {
-            switch format {
-            case "24h": f.dateFormat = "HH:mm"
-            case "12h": f.dateFormat = "h:mm a"
-            default:
-                f.dateStyle = .none
-                f.timeStyle = .short
+            let nf = DateFormatter()
+            if showDate {
+                nf.setLocalizedDateFormatFromTemplate(format == "12h" ? "EEE h:mm a" : (format == "24h" ? "EEE HH:mm" : "EEE j:mm"))
+            } else {
+                switch format {
+                case "24h": nf.dateFormat = "HH:mm"
+                case "12h": nf.dateFormat = "h:mm a"
+                default:
+                    nf.dateStyle = .none
+                    nf.timeStyle = .short
+                }
             }
+            clockFormatters[key] = nf
+            f = nf
         }
         return f.string(from: date)
     }

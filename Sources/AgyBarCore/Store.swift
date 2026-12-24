@@ -65,6 +65,16 @@ public enum Store {
         try? data.write(to: url, options: .atomic)
     }
 
+    public static func clearSessions() {
+        withLock {
+            let fm = FileManager.default
+            let files = (try? fm.contentsOfDirectory(at: sessionsDirectory, includingPropertiesForKeys: nil)) ?? []
+            for file in files where file.pathExtension == "json" {
+                try? fm.removeItem(at: file)
+            }
+        }
+    }
+
     public static func withLock<T>(_ body: () throws -> T) rethrows -> T {
         ensureDirectories()
         let fd = open(lockFile.path, O_CREAT | O_RDWR, 0o600)

@@ -7,10 +7,26 @@ Natywna aplikacja macOS (Swift · AppKit · Core Animation), która pokazuje na 
 * **Energia:** animacje w pętli działają jako `CAAnimation` w render serverze; jedyny timer to `1 Hz` podczas pracy / oczekiwania.
 * **Bez Touch Bara:** pływające okno podglądu `PreviewPanel` 1:1 + `Demo Mode`.
 
+## Pobieranie (macOS — Universal: Intel + Apple Silicon)
+
+Najnowszą gotową paczkę pobierzesz z zakładki **[Releases](https://github.com/MarcelBaka/AntygravityTouchBar/releases/latest)**:
+
+* **[Pobierz DMG (Universal)](https://github.com/MarcelBaka/AntygravityTouchBar/releases/latest/download/Antygravity-Touch-Bar-Universal.dmg)** — otwórz i przeciągnij `Antygravity touch bar app.app` do `/Applications`.
+* **[Pobierz ZIP (Universal)](https://github.com/MarcelBaka/AntygravityTouchBar/releases/latest/download/Antygravity-Touch-Bar-Universal.zip)** — rozpakuj i przenieś do `/Applications`.
+
+Aplikacja jest podpisana **ad-hoc** (bez notarializacji Apple Developer ID), więc przy pierwszym uruchomieniu zdejmij kwarantannę:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Antygravity touch bar app.app"
+open "/Applications/Antygravity touch bar app.app"
+```
+
+Następnie kliknij ikonę w pasku menu i wybierz **Connect to Antigravity…**.
+
 ## Wymagania
 
 * macOS `13.0+` dla `Antigravity.app` (sama aplikacja buduje się z targetem `10.15` Intel / `11.0` Apple silicon)
-* Command Line Tools (Swift `5.7+`; przetestowano na Swift `5.8.1`, bez Xcode)
+* Do kompilacji ze źródeł: Command Line Tools (Swift `5.7+`; przetestowano na Swift `5.8.1`, bez Xcode)
 
 ## Build i testy
 
@@ -20,12 +36,6 @@ swift test                    # wymaga pełnego Xcode
 scripts/build-app.sh          # buduje build/Antygravity touch bar app.app (ad-hoc signed; działa na samych CLT przez swiftc)
 scripts/build-app.sh --dmg --zip
 scripts/build-app.sh --install
-```
-
-Jeśli uruchamiasz pobrany `.app` z release'u (ad-hoc signed, bez notarializacji):
-
-```bash
-xattr -dr com.apple.quarantine "/Applications/Antygravity touch bar app.app"
 ```
 
 ## Połączenie z Antigravity App

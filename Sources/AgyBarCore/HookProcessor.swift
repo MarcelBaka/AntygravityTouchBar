@@ -1,6 +1,14 @@
 import Foundation
 
 public enum HookProcessor {
+    public static func isInternalScratchPath(_ path: String) -> Bool {
+        let lower = path.lowercased()
+        return lower.contains("/.gemini/antigravity/brain/")
+            || lower.contains("/.gemini/antigravity-cli/brain/")
+            || lower.hasSuffix("/.gemini/antigravity/scratch")
+            || lower.hasSuffix("/.gemini/antigravity-ide/scratch")
+    }
+
     public static func apply(_ payload: [String: Any], to existing: SessionRecord?, now: Date = Date()) -> SessionRecord? {
         let event = (payload["hookEventName"] as? String) ?? ""
         guard let conversationId = (payload["conversationId"] as? String), !conversationId.isEmpty else {
@@ -10,13 +18,15 @@ public enum HookProcessor {
             ?? existing?.rootConversationId
             ?? conversationId
 
-        let workspaces = payload["workspacePaths"] as? [String] ?? existing?.workspacePaths ?? []
-        let payloadCwd = (payload["cwd"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        let cwd = payloadCwd ?? workspaces.first ?? existing?.cwd ?? ""
+        let workspaces = (payload["workspacePaths"] as? [String] ?? existing?.workspacePaths ?? [])
+            .filter { !$0.isEmpty && !isInternalScratchPath($0) }
+        let payloadCwd = (payload["cwd"] as? String).flatMap { ($0.isEmpty || isInternalScratchPath($0)) ? nil : $0 }
+        let existingCwd = existing.flatMap { ($0.cwd.isEmpty || isInternalScratchPath($0.cwd)) ? nil : $0.cwd }
+        let cwd = payloadCwd ?? workspaces.first ?? existingCwd ?? ""
 
         var r = existing ?? SessionRecord(conversationId: conversationId, rootConversationId: rootId, cwd: cwd, now: now)
         r.rootConversationId = rootId
-        if !cwd.isEmpty { r.cwd = cwd }
+        if !cwd.isEmpty { r.cwd = cwd } else if isInternalScratchPath(r.cwd) { r.cwd = "" }
         if !workspaces.isEmpty { r.workspacePaths = workspaces }
         if let model = (payload["modelName"] as? String), !model.isEmpty { r.modelName = model }
         if let transcript = (payload["transcriptPath"] as? String), !transcript.isEmpty { r.transcriptPath = transcript }

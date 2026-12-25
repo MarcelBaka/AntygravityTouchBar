@@ -11,11 +11,15 @@ final class TouchBarPresenter: NSObject, NSTouchBarDelegate {
     private var trayItem: NSCustomTouchBarItem?
     private(set) var isPresented = false
     var showControlStrip = true { didSet { applyWidth() } }
+    var claudeCoexists = false { didSet { if oldValue != claudeCoexists { applyWidth() } } }
     private var preferredWidth: NSLayoutConstraint?
     private var maxWidth: NSLayoutConstraint?
     var onTrayTap: (() -> Void)?
 
-    private var targetWidth: CGFloat { showControlStrip ? Theme.compactWidth : Theme.fullWidth }
+    var targetWidth: CGFloat {
+        if !showControlStrip { return Theme.fullWidth }
+        return claudeCoexists ? Theme.companionCompactWidth : Theme.compactWidth
+    }
 
     private func applyWidth() {
         touchBar.principalItemIdentifier = showControlStrip ? nil : Self.barItemID
@@ -164,22 +168,22 @@ final class TrayView: NSView {
         highlight.opacity = 0
         layer?.addSublayer(highlight)
 
-        ring.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 24, height: 24), transform: nil)
-        ring.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
+        ring.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 26, height: 26), transform: nil)
+        ring.bounds = CGRect(x: 0, y: 0, width: 26, height: 26)
         ring.fillColor = NSColor.clear.cgColor
-        ring.strokeColor = Theme.working.withAlphaComponent(0.6).cgColor
-        ring.lineWidth = 1.4
+        ring.strokeColor = Theme.working.withAlphaComponent(0.68).cgColor
+        ring.lineWidth = 1.5
         ring.opacity = 0
         layer?.addSublayer(ring)
 
         logo.contentsGravity = .resizeAspect
         logo.contentsScale = Theme.scale
         logo.contents = BrandAssets.colorCGImage
-        logo.bounds = CGRect(x: 0, y: 0, width: 17, height: 17)
+        logo.bounds = CGRect(x: 0, y: 0, width: 18, height: 18)
         layer?.addSublayer(logo)
 
-        badge.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 7.5, height: 7.5), transform: nil)
-        badge.bounds = CGRect(x: 0, y: 0, width: 7.5, height: 7.5)
+        badge.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 8, height: 8), transform: nil)
+        badge.bounds = CGRect(x: 0, y: 0, width: 8, height: 8)
         badge.strokeColor = NSColor.black.cgColor
         badge.lineWidth = 1.5
         badge.opacity = 0

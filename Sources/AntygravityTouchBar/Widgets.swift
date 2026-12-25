@@ -4,6 +4,7 @@ import AgyBarCore
 enum BarAction {
     case openApp
     case openFinder
+    case switchToClaude
     case nextSession
     case previousSession
     case showSystemBar
@@ -16,7 +17,7 @@ enum DetailKind: Equatable {
 }
 
 enum WidgetTap: Equatable {
-    case none, openApp, openFinder, detail(DetailKind)
+    case none, openApp, openFinder, switchToClaude, detail(DetailKind)
 }
 
 class Widget: CALayer {
@@ -63,6 +64,7 @@ class Widget: CALayer {
         case .openApp: return ActionButtonWidget(config, isApp: true)
         case .finder: return ActionButtonWidget(config, isApp: false)
         case .clock: return ClockWidget(config)
+        case .claude: return ClaudeCompanionWidget(config)
         case .divider: return DividerWidget(config)
         case .space: return SpaceWidget(config)
         case .flexSpace: return FlexSpaceWidget(config)
@@ -170,20 +172,20 @@ final class BrandWidget: Widget {
     }
 
     private func recalcWidth() {
-        var w: CGFloat = 15
+        var w: CGFloat = 18
         if !demoTag.isHidden { w += 6 + 34 }
-        if let t = topicLayer.text, t.length > 0 { w += 7 + min(t.textWidth, 128) }
-        if !dotLayers.isEmpty { w += 7 + CGFloat(dotLayers.count) * 5 + CGFloat(max(dotLayers.count - 1, 0)) * 3.5 }
+        if let t = topicLayer.text, t.length > 0 { w += 8 + min(t.textWidth, 128) }
+        if !dotLayers.isEmpty { w += 8 + CGFloat(dotLayers.count) * 5 + CGFloat(max(dotLayers.count - 1, 0)) * 3.5 }
         preferredWidth = ceil(w)
-        minimumWidth = 15
+        minimumWidth = 18
     }
 
     override func layoutSublayers() {
         super.layoutSublayers()
         let midY = bounds.midY
         var x: CGFloat = 0
-        logoLayer.frame = CGRect(x: x, y: round(midY - 7.5), width: 15, height: 15)
-        x += 15
+        logoLayer.frame = CGRect(x: x, y: round(midY - 9), width: 18, height: 18)
+        x += 18
         if !demoTag.isHidden {
             x += 6
             demoTag.frame = CGRect(x: x, y: round(midY - 6.5), width: 34, height: 13)
@@ -191,7 +193,7 @@ final class BrandWidget: Widget {
             x += 34
         }
         if let t = topicLayer.text, t.length > 0 {
-            x += 7
+            x += 8
             let maxT = min(t.textWidth, 128)
             topicLayer.place(x: x, midY: midY, maxWidth: maxT)
             x += maxT
@@ -199,7 +201,7 @@ final class BrandWidget: Widget {
             topicLayer.string = nil
         }
         if !dotLayers.isEmpty {
-            x += 7
+            x += 8
             for d in dotLayers {
                 d.position = CGPoint(x: x + 2.5, y: midY)
                 x += 8.5
@@ -226,13 +228,13 @@ final class StatusWidget: Widget {
 
     override init(_ config: WidgetConfig) {
         super.init(config)
-        halo.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 14, height: 14), transform: nil)
-        halo.bounds = CGRect(x: 0, y: 0, width: 14, height: 14)
+        halo.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 16, height: 16), transform: nil)
+        halo.bounds = CGRect(x: 0, y: 0, width: 16, height: 16)
         halo.opacity = 0
         addSublayer(halo)
 
-        dot.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 7.5, height: 7.5), transform: nil)
-        dot.bounds = CGRect(x: 0, y: 0, width: 7.5, height: 7.5)
+        dot.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 8.5, height: 8.5), transform: nil)
+        dot.bounds = CGRect(x: 0, y: 0, width: 8.5, height: 8.5)
         addSublayer(dot)
 
         addSublayer(titleLayer)
@@ -750,8 +752,8 @@ final class ClockWidget: Widget {
 
     override func tick(_ model: BarModel, now: Date, animated: Bool) {
         let str = Format.clock(now, format: config.value("format"), showDate: config.isOn("date"))
-        textLayer.text = NSAttributedString(str, font: Theme.digits, color: Theme.secondary)
-        preferredWidth = ceil((textLayer.text?.textWidth ?? 34) + 4)
+        textLayer.text = NSAttributedString(str, font: Theme.digits, color: NSColor(white: 1, alpha: 0.82))
+        preferredWidth = ceil((textLayer.text?.textWidth ?? 36) + 4)
         minimumWidth = preferredWidth
         setNeedsLayout()
     }
@@ -762,11 +764,144 @@ final class ClockWidget: Widget {
     }
 }
 
+final class ClaudeCompanionWidget: Widget {
+    override var tap: WidgetTap { .switchToClaude }
+    override var usesKeyPress: Bool { true }
+
+    private let pill = CALayer.plain()
+    private let spark = CAShapeLayer()
+    private let textLayer = TextLayer()
+    private var compact = false
+    private var lastModel: BarModel?
+    private var activeBg: CGColor = Theme.surface.cgColor
+
+    override init(_ config: WidgetConfig) {
+        super.init(config)
+        pill.backgroundColor = Theme.surface.cgColor
+        pill.borderColor = Theme.hairline.cgColor
+        pill.borderWidth = 0.85
+        pill.cornerRadius = 6.5
+        addSublayer(pill)
+
+        spark.path = Self.burstPath(in: CGRect(x: 0, y: 0, width: 11, height: 11))
+        spark.bounds = CGRect(x: 0, y: 0, width: 11, height: 11)
+        spark.fillColor = Theme.claude.cgColor
+        pill.addSublayer(spark)
+        pill.addSublayer(textLayer)
+        hasContent = false
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static func burstPath(in rect: CGRect) -> CGPath {
+        let path = CGMutablePath()
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        let r = min(rect.width, rect.height) / 2
+        for i in 0..<8 {
+            let angle = CGFloat(i) / 8.0 * .pi * 2 + .pi / 8
+            let ray = CGMutablePath()
+            ray.move(to: CGPoint(x: c.x + cos(angle) * r * 0.2, y: c.y + sin(angle) * r * 0.2))
+            ray.addLine(to: CGPoint(x: c.x + cos(angle) * r, y: c.y + sin(angle) * r))
+            path.addPath(ray.copy(strokingWithWidth: r * 0.26, lineCap: .round, lineJoin: .round, miterLimit: 1))
+        }
+        path.addEllipse(in: CGRect(x: c.x - r * 0.28, y: c.y - r * 0.28, width: r * 0.56, height: r * 0.56))
+        return path
+    }
+
+    override func adapt(to barWidth: CGFloat) {
+        let next = barWidth <= 760
+        guard next != compact else { return }
+        compact = next
+        if let m = lastModel { applyCompanion(m) }
+    }
+
+    override func update(_ model: BarModel, animated: Bool) {
+        lastModel = model
+        applyCompanion(model)
+    }
+
+    private func applyCompanion(_ model: BarModel) {
+        guard let c = model.claudeCompanion else {
+            hasContent = false
+            preferredWidth = 0
+            minimumWidth = 0
+            spark.removeAnimation(forKey: "claudeBreath")
+            return
+        }
+        hasContent = true
+
+        let accent: NSColor
+        let bg: NSColor
+        let border: NSColor
+        switch c.phase {
+        case "attention":
+            accent = Theme.amber; bg = Theme.amberBg; border = Theme.amber.withAlphaComponent(0.55)
+        case "waiting":
+            accent = Theme.waiting; bg = Theme.waitingBg; border = Theme.waiting.withAlphaComponent(0.55)
+        case "working":
+            accent = Theme.claude; bg = Theme.claudeBg; border = Theme.claude.withAlphaComponent(0.45)
+        case "completed":
+            accent = Theme.completed; bg = Theme.completedBg; border = Theme.completed.withAlphaComponent(0.45)
+        case "error":
+            accent = Theme.error; bg = Theme.errorBg; border = Theme.error.withAlphaComponent(0.50)
+        default:
+            accent = Theme.claude.withAlphaComponent(0.85); bg = Theme.surface; border = Theme.hairline
+        }
+
+        activeBg = bg.cgColor
+        pill.backgroundColor = bg.cgColor
+        pill.borderColor = border.cgColor
+        spark.fillColor = accent.cgColor
+
+        let showLabel = config.isOn("label")
+        let attr = NSMutableAttributedString()
+        if showLabel && (c.phase != "idle" || !compact) {
+            if compact {
+                let text = c.phase == "idle" ? "Claude" : c.label
+                attr.append(NSAttributedString(text, font: NSFont.systemFont(ofSize: 11, weight: .semibold), color: c.phase == "idle" ? Theme.secondary : accent))
+            } else {
+                attr.append(NSAttributedString("Claude", font: NSFont.systemFont(ofSize: 11, weight: .semibold), color: Theme.primary))
+                attr.append(NSAttributedString(" · \(c.label)", font: NSFont.systemFont(ofSize: 11, weight: .medium), color: c.phase == "idle" ? Theme.secondary : accent))
+            }
+        } else {
+            attr.append(NSAttributedString("Claude", font: NSFont.systemFont(ofSize: 11, weight: .semibold), color: c.phase == "idle" ? Theme.secondary : Theme.primary))
+        }
+        textLayer.text = attr
+
+        spark.removeAnimation(forKey: "claudeBreath")
+        if c.phase == "working" {
+            let op = CABasicAnimation(keyPath: "opacity")
+            op.fromValue = 0.55; op.toValue = 1.0
+            op.duration = 2.0; op.autoreverses = true; op.repeatCount = .infinity
+            op.timingFunction = Theme.easeInOut
+            spark.add(op, forKey: "claudeBreath")
+        }
+
+        preferredWidth = ceil(8 + 11 + 5 + attr.textWidth + 9)
+        minimumWidth = ceil(8 + 11 + 5 + 36 + 9)
+        setNeedsLayout()
+    }
+
+    override func setPressed(_ on: Bool) {
+        CALayer.animate(on ? 0.08 : Theme.normal) {
+            pill.backgroundColor = on ? Theme.keyPressed.cgColor : activeBg
+        }
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        let midY = bounds.midY
+        pill.frame = CGRect(x: 0, y: round(midY - 11.5), width: bounds.width, height: 23)
+        spark.position = CGPoint(x: 13.5, y: 11.5)
+        textLayer.place(x: 24, midY: 11.5, maxWidth: max(bounds.width - 32, 16))
+    }
+}
+
 final class DividerWidget: Widget {
     private let line = CALayer.plain()
     override init(_ config: WidgetConfig) {
         super.init(config)
-        line.backgroundColor = Theme.hairline.cgColor
+        line.backgroundColor = Theme.dividerLine.cgColor
         addSublayer(line)
         preferredWidth = 1
         minimumWidth = 1
@@ -774,7 +909,7 @@ final class DividerWidget: Widget {
     required init?(coder: NSCoder) { fatalError() }
     override func layoutSublayers() {
         super.layoutSublayers()
-        line.frame = CGRect(x: 0, y: round(bounds.midY - 7), width: 1, height: 14)
+        line.frame = CGRect(x: 0, y: round(bounds.midY - 8), width: 1, height: 16)
     }
 }
 

@@ -168,7 +168,7 @@ final class AntygravityMonitor {
         let r = group.primary
         let urgent = group.urgentRecord
         var proj: ProjectModel?
-        if !r.cwd.isEmpty {
+        if !r.cwd.isEmpty && !HookProcessor.isInternalScratchPath(r.cwd) {
             let info = git.info(for: r.cwd)
             proj = ProjectModel(name: info.name, path: r.cwd, branch: info.branch, changedFiles: info.changedFiles)
         }

@@ -12,6 +12,7 @@ final class Settings {
             "presentOnRequest": true,
             "hideWhenOffline": true,
             "showControlStrip": true,
+            "showClaudeCompanion": true,
         ])
     }
 
@@ -43,5 +44,10 @@ final class Settings {
     var showControlStrip: Bool {
         get { d.bool(forKey: "showControlStrip") }
         set { d.set(newValue, forKey: "showControlStrip") }
+    }
+
+    var showClaudeCompanion: Bool {
+        get { d.bool(forKey: "showClaudeCompanion") }
+        set { d.set(newValue, forKey: "showClaudeCompanion") }
     }
 }

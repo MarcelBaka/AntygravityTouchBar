@@ -145,6 +145,24 @@ public enum DataSource: String, Equatable, Sendable {
     case none, live, demo
 }
 
+public struct ClaudeCompanionModel: Equatable, Sendable {
+    public var phase: String
+    public var label: String
+    public var detail: String?
+    public var sessionCount: Int
+    public var updatedAt: Date
+
+    public init(phase: String, label: String, detail: String? = nil, sessionCount: Int = 0, updatedAt: Date = Date()) {
+        self.phase = phase
+        self.label = label
+        self.detail = detail
+        self.sessionCount = sessionCount
+        self.updatedAt = updatedAt
+    }
+
+    public var isUrgent: Bool { phase == "attention" || phase == "waiting" || phase == "error" }
+}
+
 public struct BarModel: Equatable, Sendable {
     public var phase: Phase
     public var activity: Activity?
@@ -166,6 +184,7 @@ public struct BarModel: Equatable, Sendable {
     public var pages: [SessionPage]
     public var pageIndex: Int
     public var waitingElsewhereCount: Int
+    public var claudeCompanion: ClaudeCompanionModel?
 
     public init(
         phase: Phase = .offline,
@@ -187,7 +206,8 @@ public struct BarModel: Equatable, Sendable {
         tokens: TokenSnapshot? = nil,
         pages: [SessionPage] = [],
         pageIndex: Int = 0,
-        waitingElsewhereCount: Int = 0
+        waitingElsewhereCount: Int = 0,
+        claudeCompanion: ClaudeCompanionModel? = nil
     ) {
         self.phase = phase
         self.activity = activity
@@ -209,6 +229,7 @@ public struct BarModel: Equatable, Sendable {
         self.pages = pages
         self.pageIndex = pageIndex
         self.waitingElsewhereCount = waitingElsewhereCount
+        self.claudeCompanion = claudeCompanion
     }
 
     public var statusTitle: String {

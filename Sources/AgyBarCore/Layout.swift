@@ -3,7 +3,7 @@ import Foundation
 public enum WidgetKind: String, Codable, CaseIterable, Sendable {
     case brand, status, timer, tools, subagents, model, tokens
     case project, branch, files
-    case openApp, finder, clock
+    case openApp, finder, clock, claude
     case divider, space, flexSpace
 
     public var title: String {
@@ -21,6 +21,7 @@ public enum WidgetKind: String, Codable, CaseIterable, Sendable {
         case .openApp: return "Open App"
         case .finder: return "Finder"
         case .clock: return "Clock"
+        case .claude: return "Claude Pill"
         case .divider: return "Divider"
         case .space: return "Space"
         case .flexSpace: return "Flex Space"
@@ -31,7 +32,7 @@ public enum WidgetKind: String, Codable, CaseIterable, Sendable {
         switch self {
         case .brand, .status, .timer, .tools, .subagents, .model: return "Session (Native Hooks)"
         case .project, .branch, .files, .openApp, .finder, .clock: return "Project & Actions"
-        case .divider, .space, .flexSpace, .tokens: return "Layout & Optional"
+        case .divider, .space, .flexSpace, .tokens, .claude: return "Layout & Optional"
         }
     }
 
@@ -50,6 +51,7 @@ public enum WidgetKind: String, Codable, CaseIterable, Sendable {
         case .openApp: return "Brings Antigravity.app to the front."
         case .finder: return "Opens the project folder in Finder."
         case .clock: return "Current time (system / 24h / 12h)."
+        case .claude: return "Live read-only status pill shown when Claude-TouchBar is running."
         case .divider: return "Thin vertical hairline separating widgets."
         case .space: return "Fixed horizontal gap."
         case .flexSpace: return "Flexible spacer that pushes trailing widgets right."
@@ -78,6 +80,8 @@ public enum WidgetKind: String, Codable, CaseIterable, Sendable {
             return [WidgetOption("size", "Width", [.init("medium", "Medium"), .init("small", "Small"), .init("large", "Large")])]
         case .timer, .tools, .subagents, .branch, .files, .tokens:
             return [.toggle("icon", "Show icon")]
+        case .claude:
+            return [.toggle("label", "Show status")]
         case .divider, .flexSpace:
             return []
         }
@@ -157,7 +161,7 @@ public struct BarLayout: Codable, Equatable, Sendable {
         normalize()
     }
 
-    public static let standard = BarLayout(kinds: [.brand, .divider, .status, .subagents, .files, .project, .clock])
+    public static let standard = BarLayout(kinds: [.brand, .divider, .status, .claude, .subagents, .files, .project, .clock])
 
     public static let presets: [(name: String, layout: BarLayout)] = [
         ("Default", standard),

@@ -5,6 +5,7 @@ Natywna aplikacja macOS (Swift · AppKit · Core Animation), która pokazuje na 
 * **Tryb v1 (A — pasywny):** zero blokowania pętli agenta w `PreToolUse`, zero pollingu. Przy pytaniu `ask_question` pasek podświetla się na niebiesko i przycisk **Open Antigravity ↗** przenosi do aplikacji.
 * **Źródło danych:** oficjalne **Native Hooks** (`~/.gemini/config/plugins/antygravity-touch-bar/hooks.json`) → szybki helper `agytb` (`Foundation`-only, zawsze exit `0`) → atomowe JSON-y + `notify_post` + `FSEvents`, uzupełnione o `git` (`.git/HEAD`, `git status` z throttlingiem `5 s`).
 * **Energia:** animacje w pętli działają jako `CAAnimation` w render serverze; jedyny timer to `1 Hz` podczas pracy / oczekiwania.
+* **Współpraca z [Claude-TouchBar](https://github.com/MarcelBaka/Claude-TouchBar):** gdy `Claude-TouchBar` działa w tle, pasek automatycznie zwęża się do `692 pt` (żeby zegar i projekt nie chowały się pod ikoną Claude w Control Stripie), a obok statusu Antigravity pojawia się na żywo pigułka statusu Claude (tylko do odczytu przez `FSEvents` + `com.claudetouchbar.changed`). Stuknięcie w pigułkę zwija pasek, aby szybko przełączyć się na ikonę Claude. *(macOS `DFRFoundation` pozwala rozwinąć naraz tylko jeden system-modal Touch Bar.)*
 * **Bez Touch Bara:** pływające okno podglądu `PreviewPanel` 1:1 + `Demo Mode`.
 
 ## Pobieranie (macOS — Universal: Intel + Apple Silicon)

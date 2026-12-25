@@ -4,11 +4,13 @@ import AgyBarCore
 final class BarView: NSView {
     var onAction: ((BarAction) -> Void)?
     var barLayout: BarLayout = .standard { didSet { if barLayout != oldValue { rebuildWidgets() } } }
+    var autoShowClaudeCompanion = true { didSet { if autoShowClaudeCompanion != oldValue { needsLayout = true } } }
     var isInteractive = true
     var adaptWidth: CGFloat?
 
     private let main = CALayer.plain()
     private var widgets: [Widget] = []
+    private let autoClaude = ClaudeCompanionWidget(WidgetConfig(.claude, id: "claude-companion-auto"))
     private let pressHighlight = CALayer.plain()
     private let actionButton = CALayer.plain()
     private let actionLabel = TextLayer()
@@ -42,6 +44,9 @@ final class BarView: NSView {
         actionButton.isHidden = true
         actionButton.addSublayer(actionLabel)
         main.addSublayer(actionButton)
+
+        autoClaude.isHidden = true
+        main.insertSublayer(autoClaude, below: actionButton)
 
         root.addSublayer(main)
 
@@ -113,6 +118,7 @@ final class BarView: NSView {
         let animate = animated && previous != nil && window != nil && detailKind == nil
 
         for w in widgets { w.update(model, animated: animate && !switched) }
+        autoClaude.update(model, animated: animate && !switched)
         tick(now: now, model: model, animated: animate)
 
         let showCTA = model.phase == .waiting || model.phase == .error
@@ -228,11 +234,12 @@ final class BarView: NSView {
 
             let w = main.bounds.width
             for x in widgets { x.adapt(to: adaptWidth ?? w) }
+            autoClaude.adapt(to: adaptWidth ?? w)
 
-            var limit = w - 6
+            var limit = w - 10
             if !actionButton.isHidden {
                 let lw = (actionLabel.text?.textWidth ?? 60) + 22
-                actionButtonFrame = CGRect(x: w - lw - 6, y: round(bounds.midY - 12), width: lw, height: 24)
+                actionButtonFrame = CGRect(x: w - lw - 8, y: round(bounds.midY - 12), width: lw, height: 24)
                 actionButton.frame = actionButtonFrame
                 actionLabel.place(x: 11, midY: 12)
                 limit = actionButtonFrame.minX - gap
@@ -240,9 +247,18 @@ final class BarView: NSView {
                 actionButtonFrame = .zero
             }
 
-            let visible = widgets.filter { $0.hasContent && !(actionButton.isHidden == false && ($0.kind == .project || $0.kind == .files || $0.kind == .clock || $0.kind == .model || $0.kind == .branch || $0.kind == .tokens)) }
+            var visible = widgets.filter { $0.hasContent && !(actionButton.isHidden == false && ($0.kind == .project || $0.kind == .files || $0.kind == .clock || $0.kind == .model || $0.kind == .branch || $0.kind == .tokens)) }
+            let useAutoClaude = autoShowClaudeCompanion && !barLayout.contains(.claude) && autoClaude.hasContent
+            if useAutoClaude {
+                if let stIdx = visible.firstIndex(where: { $0.kind == .status }) {
+                    visible.insert(autoClaude, at: stIdx + 1)
+                } else {
+                    visible.append(autoClaude)
+                }
+            }
+
             let frames = arrange(visible, limit: limit)
-            for item in widgets {
+            for item in widgets + [autoClaude] {
                 if let f = frames[ObjectIdentifier(item)] {
                     item.frame = CGRect(x: f.minX, y: 0, width: f.width, height: bounds.height)
                     item.isHidden = false
@@ -255,11 +271,11 @@ final class BarView: NSView {
     }
 
     private func spacing(_ a: Widget, _ b: Widget) -> CGFloat {
-        (a.kind == .divider || b.kind == .divider) ? 8 : gap
+        (a.kind == .divider || b.kind == .divider) ? 9 : gap
     }
 
     private func arrange(_ input: [Widget], limit: CGFloat) -> [ObjectIdentifier: CGRect] {
-        let leading: CGFloat = 6
+        let leading: CGFloat = 8
         var list = input
         func trimDividers() {
             while list.first?.kind == .divider { list.removeFirst() }
@@ -271,9 +287,12 @@ final class BarView: NSView {
 
         trimDividers()
         while list.count > 1 && leading + fixed() + gaps() + flexMin() > limit {
-            if let i = list.lastIndex(where: { !$0.kind.isFlexible && $0.kind != .brand && $0.kind != .divider }) {
+            // Preserve brand, status, Claude companion, and clock as long as possible.
+            if let i = list.lastIndex(where: { !$0.kind.isFlexible && $0.kind != .brand && $0.kind != .divider && $0.kind != .claude && $0.kind != .clock }) {
                 list.remove(at: i)
             } else if let i = list.lastIndex(where: { $0.kind == .flexSpace }) {
+                list.remove(at: i)
+            } else if let i = list.lastIndex(where: { !$0.kind.isFlexible && $0.kind != .brand && $0.kind != .divider }) {
                 list.remove(at: i)
             } else {
                 list.removeLast()
@@ -299,7 +318,8 @@ final class BarView: NSView {
             }
         }
         var extraRightShift: CGFloat = 0
-        if flexSpaces.isEmpty && remaining > 0, let stIdx = list.firstIndex(where: { $0.kind == .status }), stIdx < list.count - 1 {
+        let anchorIdx = list.firstIndex(where: { $0.kind == .claude }) ?? list.firstIndex(where: { $0.kind == .status })
+        if flexSpaces.isEmpty && remaining > 0, let anchorIdx, anchorIdx < list.count - 1 {
             extraRightShift = remaining
         } else if !flexSpaces.isEmpty {
             for fs in flexSpaces { widths[ObjectIdentifier(fs)] = remaining / CGFloat(flexSpaces.count) }
@@ -309,7 +329,7 @@ final class BarView: NSView {
         var x = leading
         for (i, item) in list.enumerated() {
             if i > 0 { x += spacing(list[i - 1], item) }
-            if extraRightShift > 0, let stIdx = list.firstIndex(where: { $0.kind == .status }), i == stIdx + 1 {
+            if extraRightShift > 0, let anchorIdx, i == anchorIdx + 1 {
                 x += extraRightShift
             }
             let w = widths[ObjectIdentifier(item)] ?? item.preferredWidth
@@ -332,7 +352,7 @@ final class BarView: NSView {
             return
         }
         if local.x >= 0 && local.x <= main.bounds.width,
-           let hit = widgets.first(where: { !$0.isHidden && $0.frame.insetBy(dx: -6, dy: 0).contains(local) }),
+           let hit = (widgets + [autoClaude]).first(where: { !$0.isHidden && $0.frame.insetBy(dx: -6, dy: 0).contains(local) }),
            hit.tap != .none {
             pressedWidget = hit
             if hit.usesKeyPress {
@@ -373,6 +393,7 @@ final class BarView: NSView {
             switch hit.tap {
             case .openApp: onAction?(.openApp)
             case .openFinder: onAction?(.openFinder)
+            case .switchToClaude: onAction?(.switchToClaude)
             case .detail(let kind): showDetail(kind)
             case .none: break
             }

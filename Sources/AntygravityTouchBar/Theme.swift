@@ -5,45 +5,51 @@ enum Theme {
     static let height: CGFloat = 30
     static let fullWidth: CGFloat = 1000
     static let compactWidth: CGFloat = 750
+    static let companionCompactWidth: CGFloat = 692
     static let trayWidth: CGFloat = 38
     static let scale: CGFloat = 2
 
-    // Palette: "Orbital Slate" (1:1 with Figma Semantic tokens)
+    // Palette: "Orbital Slate" tuned for real MacBook Pro OLED Touch Bar contrast
     static let barBackground = NSColor.black
     static let windowBackground = NSColor(srgbRed: 0.086, green: 0.094, blue: 0.114, alpha: 1) // #16181D
     static let elevated = NSColor(srgbRed: 0.094, green: 0.110, blue: 0.133, alpha: 1)         // #181C22
-    static let surface = NSColor(white: 1, alpha: 0.075)
-    static let key = NSColor(white: 1, alpha: 0.18)
-    static let keyPressed = NSColor(white: 1, alpha: 0.30)
-    static let pressed = NSColor(white: 1, alpha: 0.16)
-    static let hairline = NSColor(white: 1, alpha: 0.13)
-    static let borderStrong = NSColor(srgbRed: 0.153, green: 0.173, blue: 0.208, alpha: 1)     // #272C35
+    static let surface = NSColor(white: 1, alpha: 0.105)
+    static let key = NSColor(white: 1, alpha: 0.20)
+    static let keyPressed = NSColor(white: 1, alpha: 0.32)
+    static let pressed = NSColor(white: 1, alpha: 0.17)
+    static let hairline = NSColor(white: 1, alpha: 0.19)
+    static let dividerLine = NSColor(white: 1, alpha: 0.28)
+    static let borderStrong = NSColor(srgbRed: 0.175, green: 0.196, blue: 0.235, alpha: 1)
 
-    static let primary = NSColor(white: 1, alpha: 0.92)
-    static let secondary = NSColor(white: 1, alpha: 0.58)
-    static let tertiary = NSColor(white: 1, alpha: 0.36)
+    static let primary = NSColor(white: 1, alpha: 0.94)
+    static let secondary = NSColor(white: 1, alpha: 0.68)
+    static let tertiary = NSColor(white: 1, alpha: 0.44)
 
-    static let working = NSColor(srgbRed: 0.176, green: 0.831, blue: 0.749, alpha: 1)          // #2DD4BF
-    static let workingBg = NSColor(srgbRed: 0.176, green: 0.831, blue: 0.749, alpha: 0.16)
+    static let working = NSColor(srgbRed: 0.176, green: 0.855, blue: 0.769, alpha: 1)          // #2DDAC4
+    static let workingBg = NSColor(srgbRed: 0.176, green: 0.855, blue: 0.769, alpha: 0.16)
     static let waiting = NSColor(srgbRed: 0.376, green: 0.647, blue: 0.980, alpha: 1)          // #60A5FA
     static let waitingBg = NSColor(srgbRed: 0.376, green: 0.647, blue: 0.980, alpha: 0.18)
     static let completed = NSColor(srgbRed: 0.204, green: 0.827, blue: 0.600, alpha: 1)        // #34D399
     static let completedBg = NSColor(srgbRed: 0.204, green: 0.827, blue: 0.600, alpha: 0.16)
     static let error = NSColor(srgbRed: 1.000, green: 0.420, blue: 0.420, alpha: 1)            // #FF6B6B
     static let errorBg = NSColor(srgbRed: 1.000, green: 0.420, blue: 0.420, alpha: 0.16)
+    static let amber = NSColor(srgbRed: 1.000, green: 0.702, blue: 0.251, alpha: 1)            // #FFB340
+    static let amberBg = NSColor(srgbRed: 1.000, green: 0.702, blue: 0.251, alpha: 0.18)
+    static let claude = NSColor(srgbRed: 0.851, green: 0.467, blue: 0.341, alpha: 1)           // #D97757
+    static let claudeBg = NSColor(srgbRed: 0.851, green: 0.467, blue: 0.341, alpha: 0.16)
     static let canceled = NSColor(srgbRed: 0.580, green: 0.639, blue: 0.722, alpha: 1)         // #94A3B8
     static let idle = NSColor(srgbRed: 0.796, green: 0.835, blue: 0.882, alpha: 1)             // #CBD5E1
     static let offline = NSColor(srgbRed: 0.322, green: 0.322, blue: 0.357, alpha: 1)          // #52525B
 
-    // Typography: native SF Pro tuned for 30pt Touch Bar height
-    static let status = NSFont.systemFont(ofSize: 13.5, weight: .medium)
-    static let statusDetail = NSFont.systemFont(ofSize: 12.5, weight: .regular)
-    static let label = NSFont.systemFont(ofSize: 12, weight: .semibold)
-    static let topic = NSFont.systemFont(ofSize: 12.5, weight: .medium)
-    static let small = NSFont.systemFont(ofSize: 11, weight: .regular)
-    static let digits = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-    static let cardTitle = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-    static let cardMeta = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
+    // Typography: native SF Pro tuned for physical 30pt Touch Bar OLED legibility
+    static let status = NSFont.systemFont(ofSize: 14, weight: .medium)
+    static let statusDetail = NSFont.systemFont(ofSize: 13, weight: .regular)
+    static let label = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+    static let topic = NSFont.systemFont(ofSize: 13, weight: .medium)
+    static let small = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+    static let digits = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
+    static let cardTitle = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    static let cardMeta = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
     static let tag = NSFont.systemFont(ofSize: 8.5, weight: .bold)
 
     // Motion curves (1:1 with Figma Motion Spec)

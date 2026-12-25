@@ -136,6 +136,25 @@ final class HookProcessorTests: XCTestCase {
         XCTAssertEqual(detail, "TouchBar")
     }
 
+    func testIgnoresInternalScratchCwd() {
+        let s1 = HookProcessor.apply([
+            "hookEventName": "PreToolUse",
+            "conversationId": "c-scratch",
+            "cwd": "/Users/alice/.gemini/antigravity/brain/1234/scratch",
+            "toolCall": ["id": "t1", "name": "read_file", "args": ["Path": "/tmp/a.txt"]] as [String: Any],
+        ], to: nil, now: t0)
+        XCTAssertEqual(s1?.cwd, "")
+
+        let s2 = HookProcessor.apply([
+            "hookEventName": "PreToolUse",
+            "conversationId": "c-ws",
+            "cwd": "/Users/alice/.gemini/antigravity/brain/1234/scratch",
+            "workspacePaths": ["/Users/alice/Projects/MyApp"],
+            "toolCall": ["id": "t2", "name": "read_file", "args": ["Path": "/tmp/a.txt"]] as [String: Any],
+        ], to: nil, now: t0)
+        XCTAssertEqual(s2?.cwd, "/Users/alice/Projects/MyApp")
+    }
+
     func testOutputJSONNeverBlocks() {
         XCTAssertEqual(HookProcessor.outputJSON(forHookEvent: "PreToolUse"), "{}")
         XCTAssertEqual(HookProcessor.outputJSON(forHookEvent: "Stop"), "{\"decision\":\"allow\"}")

@@ -6,9 +6,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let presenter = TouchBarPresenter()
     private var preview: PreviewPanel?
     private let monitor = AntygravityMonitor()
+    private let claudeMonitor = ClaudeCompanionMonitor()
     private let mock = MockEngine()
     private var statusItem: NSStatusItem?
     private var model = BarModel()
+    private var baseModel = BarModel()
+    private var claudeModel: ClaudeCompanionModel?
+    private var claudeRunning = false
     private var clock: DispatchSourceTimer?
     private var clockInterval: TimeInterval = 0
     private var clockAnchor: Date?
@@ -24,6 +28,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for view in barViews { configure(view) }
         presenter.onTrayTap = { [weak self] in self?.toggleTouchBar() }
         presenter.showControlStrip = settings.showControlStrip
+        claudeRunning = ClaudeCompanionMonitor.isRunning()
+        presenter.claudeCoexists = claudeRunning
 
         if presenter.isAvailable {
             presenter.install()
@@ -35,6 +41,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         monitor.readTranscriptTokens = settings.layout.contains(.tokens)
         monitor.onChange = { [weak self] m in if self?.settings.demoMode == false { self?.apply(m) } }
         mock.onChange = { [weak self] m in if self?.settings.demoMode == true { self?.apply(m) } }
+        claudeMonitor.onChange = { [weak self] companion, running in
+            guard let self else { return }
+            self.claudeRunning = running
+            self.claudeModel = companion
+            self.presenter.claudeCoexists = running
+            if self.presenter.isAvailable { self.presenter.refreshPlacement() }
+            self.preview?.setBarWidth(self.presenter.targetWidth)
+            self.apply(self.baseModel)
+        }
+        claudeMonitor.start()
         startSource()
 
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -46,12 +62,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try? FileManager.default.removeItem(at: Store.appPidFile)
         clock?.cancel()
         monitor.stop()
+        claudeMonitor.stop()
         mock.stop()
         presenter.uninstall()
     }
 
     private func configure(_ view: BarView) {
         view.barLayout = settings.layout
+        view.autoShowClaudeCompanion = settings.showClaudeCompanion
         view.onAction = { [weak self] action in self?.handle(action) }
     }
 
@@ -65,7 +83,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func apply(_ new: BarModel) {
+    private func apply(_ incoming: BarModel) {
+        baseModel = incoming
+        var new = incoming
+        new.claudeCompanion = settings.showClaudeCompanion ? claudeModel : nil
         let old = model
         model = new
         for view in barViews { view.render(new) }
@@ -117,6 +138,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch action {
         case .openApp: AppLocator.shared.openHostApp(for: model)
         case .openFinder: AppLocator.shared.openProjectFolder(for: model)
+        case .switchToClaude:
+            if presenter.isAvailable { presenter.minimize() }
         case .nextSession: if settings.demoMode { mock.cycleSession(1) } else { monitor.cycleSession(1) }
         case .previousSession: if settings.demoMode { mock.cycleSession(-1) } else { monitor.cycleSession(-1) }
         case .showSystemBar: presenter.minimize()
@@ -131,8 +154,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showPreview(_ on: Bool) {
         if on {
             if preview == nil {
-                let width = settings.showControlStrip ? Theme.compactWidth : Theme.fullWidth
-                let p = PreviewPanel(barWidth: width)
+                let p = PreviewPanel(barWidth: presenter.targetWidth)
                 p.onClose = { [weak self] in self?.showPreview(false) }
                 configure(p.barView)
                 preview = p
@@ -191,6 +213,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(behavior, "Show on ask_question", #selector(menuTogglePresentOnReq)).state = settings.presentOnRequest ? .on : .off
         add(behavior, "Fold Away When Offline", #selector(menuToggleHideOffline)).state = settings.hideWhenOffline ? .on : .off
         add(behavior, "Keep Control Strip Visible", #selector(menuToggleControlStrip)).state = settings.showControlStrip ? .on : .off
+        add(behavior, "Show Claude Companion Next to Bar", #selector(menuToggleClaudeCompanion)).state = settings.showClaudeCompanion ? .on : .off
         add(behavior, "Launch at Login", #selector(menuToggleLogin)).state = LoginItem.isEnabled ? .on : .off
         submenu(menu, "Behavior", behavior)
         menu.addItem(.separator())
@@ -262,7 +285,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.showControlStrip.toggle()
         presenter.showControlStrip = settings.showControlStrip
         presenter.refreshPlacement()
-        preview?.setBarWidth(settings.showControlStrip ? Theme.compactWidth : Theme.fullWidth)
+        preview?.setBarWidth(presenter.targetWidth)
+    }
+
+    @objc private func menuToggleClaudeCompanion() {
+        settings.showClaudeCompanion.toggle()
+        for v in barViews { v.autoShowClaudeCompanion = settings.showClaudeCompanion }
+        apply(baseModel)
     }
 
     @objc private func menuToggleLogin() {
@@ -289,7 +318,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func menuCustomize() {
         if let customizer { customizer.present(); return }
         let original = settings.layout
-        let barWidth = presenter.isAvailable ? max(presenter.barView.bounds.width, Theme.compactWidth) : (preview?.currentBarWidth ?? (settings.showControlStrip ? Theme.compactWidth : Theme.fullWidth))
+        let barWidth = presenter.isAvailable ? max(presenter.barView.bounds.width, Theme.companionCompactWidth) : (preview?.currentBarWidth ?? presenter.targetWidth)
         let initialModel = model.phase == .offline ? nil : model
         let win = CustomizeWindow(layout: original, barWidth: barWidth, liveModel: initialModel)
         win.onChange = { [weak self] l in self?.setLayout(l, save: false) }

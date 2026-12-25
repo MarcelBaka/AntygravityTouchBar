@@ -14,14 +14,31 @@ Najnowszą gotową paczkę pobierzesz z zakładki **[Releases](https://github.co
 * **[Pobierz DMG (Universal)](https://github.com/MarcelBaka/AntygravityTouchBar/releases/latest/download/Antygravity-Touch-Bar-Universal.dmg)** — otwórz i przeciągnij `Antygravity touch bar app.app` do `/Applications`.
 * **[Pobierz ZIP (Universal)](https://github.com/MarcelBaka/AntygravityTouchBar/releases/latest/download/Antygravity-Touch-Bar-Universal.zip)** — rozpakuj i przenieś do `/Applications`.
 
-Aplikacja jest podpisana **ad-hoc** (bez notarializacji Apple Developer ID), więc przy pierwszym uruchomieniu zdejmij kwarantannę:
+### Szybka instalacja bez komunikatu Gatekeepera (Terminal)
+
+Aplikacja jest podpisana **ad-hoc** (bez płatnego certyfikatu Apple Developer ID / notarializacji), więc pliki pobrane przez przeglądarkę dostają kwarantannę macOS. Najprościej zainstalować ją z Terminala:
 
 ```bash
-xattr -dr com.apple.quarantine "/Applications/Antygravity touch bar app.app"
-open "/Applications/Antygravity touch bar app.app"
+curl -fsSL -o /tmp/agytb.zip "https://github.com/MarcelBaka/AntygravityTouchBar/releases/latest/download/Antygravity-Touch-Bar-Universal.zip" \
+  && rm -rf "/Applications/Antygravity touch bar app.app" \
+  && ditto -x -k /tmp/agytb.zip /Applications \
+  && rm -f /tmp/agytb.zip \
+  && xattr -dr com.apple.quarantine "/Applications/Antygravity touch bar app.app" \
+  && open "/Applications/Antygravity touch bar app.app"
 ```
 
-Następnie kliknij ikonę w pasku menu i wybierz **Connect to Antigravity…**.
+### Jeśli pobrałeś plik w Chrome/Safari
+
+Gdy zobaczysz komunikat *„Apple nie może sprawdzić, czy nie zawiera złośliwego oprogramowania”*:
+
+* **Bez Terminala (macOS Ventura+):** kliknij **OK**, otwórz **Ustawienia systemowe → Prywatność i ochrona**, przewiń na dół i kliknij **Otwórz mimo to** przy `Antygravity touch bar app`.
+* **Przez Terminal:**
+  ```bash
+  xattr -dr com.apple.quarantine "/Applications/Antygravity touch bar app.app"
+  open "/Applications/Antygravity touch bar app.app"
+  ```
+
+Po uruchomieniu kliknij ikonę w pasku menu i wybierz **Connect to Antigravity…**.
 
 ## Wymagania
 

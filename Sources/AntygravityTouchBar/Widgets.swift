@@ -5,6 +5,7 @@ enum BarAction {
     case openApp
     case openFinder
     case switchToClaude
+    case respondClaude(requestId: String, action: String)
     case nextSession
     case previousSession
     case showSystemBar
@@ -771,9 +772,16 @@ final class ClaudeCompanionWidget: Widget {
     private let pill = CALayer.plain()
     private let spark = CAShapeLayer()
     private let textLayer = TextLayer()
+    private let denyButton = CALayer.plain()
+    private let denyLabel = TextLayer()
+    private let allowButton = CALayer.plain()
+    private let allowLabel = TextLayer()
+    private var denyFrame: CGRect = .zero
+    private var allowFrame: CGRect = .zero
     private var compact = false
     private var lastModel: BarModel?
     private var activeBg: CGColor = Theme.surface.cgColor
+    private var pendingPermissionId: String?
 
     override init(_ config: WidgetConfig) {
         super.init(config)
@@ -788,10 +796,39 @@ final class ClaudeCompanionWidget: Widget {
         spark.fillColor = Theme.claude.cgColor
         pill.addSublayer(spark)
         pill.addSublayer(textLayer)
+
+        denyButton.backgroundColor = Theme.key.cgColor
+        denyButton.cornerRadius = 6.5
+        denyButton.isHidden = true
+        denyLabel.text = NSAttributedString("Deny", font: NSFont.systemFont(ofSize: 11, weight: .semibold), color: Theme.primary)
+        denyButton.addSublayer(denyLabel)
+        addSublayer(denyButton)
+
+        allowButton.backgroundColor = Theme.completedBg.cgColor
+        allowButton.borderColor = Theme.completed.withAlphaComponent(0.65).cgColor
+        allowButton.borderWidth = 0.85
+        allowButton.cornerRadius = 6.5
+        allowButton.isHidden = true
+        allowLabel.text = NSAttributedString("Allow", font: NSFont.systemFont(ofSize: 11, weight: .semibold), color: Theme.completed)
+        allowButton.addSublayer(allowLabel)
+        addSublayer(allowButton)
+
         hasContent = false
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    func action(atLocalPoint p: CGPoint) -> BarAction? {
+        if let id = pendingPermissionId {
+            if !allowButton.isHidden && allowFrame.insetBy(dx: -3, dy: -2).contains(p) {
+                return .respondClaude(requestId: id, action: "allow")
+            }
+            if !denyButton.isHidden && denyFrame.insetBy(dx: -3, dy: -2).contains(p) {
+                return .respondClaude(requestId: id, action: "deny")
+            }
+        }
+        return .switchToClaude
+    }
 
     private static func burstPath(in rect: CGRect) -> CGPath {
         let path = CGMutablePath()
@@ -823,12 +860,23 @@ final class ClaudeCompanionWidget: Widget {
     private func applyCompanion(_ model: BarModel) {
         guard let c = model.claudeCompanion else {
             hasContent = false
+            pendingPermissionId = nil
+            denyButton.isHidden = true
+            allowButton.isHidden = true
             preferredWidth = 0
             minimumWidth = 0
             spark.removeAnimation(forKey: "claudeBreath")
             return
         }
         hasContent = true
+
+        // Show inline Allow/Deny buttons for Claude permission/plan requests right beside Antygravity.
+        // Complex multi-option AskUserQuestion requests still open Claude's full bar on tap.
+        if let req = c.pendingRequest, req.kind == "permission" || req.kind == "plan" {
+            pendingPermissionId = req.id
+        } else {
+            pendingPermissionId = nil
+        }
 
         let accent: NSColor
         let bg: NSColor
@@ -855,7 +903,13 @@ final class ClaudeCompanionWidget: Widget {
 
         let showLabel = config.isOn("label")
         let attr = NSMutableAttributedString()
-        if showLabel && (c.phase != "idle" || !compact) {
+        if let req = c.pendingRequest, pendingPermissionId != nil {
+            let short = req.kind == "plan" ? "Plan?" : req.title
+            let firstWord = short.split(separator: " ").first.map(String.init) ?? "Perm"
+            let compactTitle = firstWord.hasSuffix("?") ? firstWord : firstWord + "?"
+            let shown = compact ? (req.kind == "plan" ? "Plan?" : compactTitle) : short
+            attr.append(NSAttributedString(shown, font: NSFont.systemFont(ofSize: 11, weight: .semibold), color: accent))
+        } else if showLabel && (c.phase != "idle" || !compact) {
             if compact {
                 let text = c.phase == "idle" ? "Claude" : c.label
                 attr.append(NSAttributedString(text, font: NSFont.systemFont(ofSize: 11, weight: .semibold), color: c.phase == "idle" ? Theme.secondary : accent))
@@ -868,6 +922,10 @@ final class ClaudeCompanionWidget: Widget {
         }
         textLayer.text = attr
 
+        let showKeys = pendingPermissionId != nil
+        denyButton.isHidden = !showKeys
+        allowButton.isHidden = !showKeys
+
         spark.removeAnimation(forKey: "claudeBreath")
         if c.phase == "working" {
             let op = CABasicAnimation(keyPath: "opacity")
@@ -877,8 +935,10 @@ final class ClaudeCompanionWidget: Widget {
             spark.add(op, forKey: "claudeBreath")
         }
 
-        preferredWidth = ceil(8 + 11 + 5 + attr.textWidth + 9)
-        minimumWidth = ceil(8 + 11 + 5 + 36 + 9)
+        let pillW = ceil(8 + 11 + 5 + attr.textWidth + 9)
+        let keysW: CGFloat = showKeys ? (5 + 42 + 4 + 44) : 0
+        preferredWidth = pillW + keysW
+        minimumWidth = ceil(8 + 11 + 5 + 36 + 9) + keysW
         setNeedsLayout()
     }
 
@@ -891,9 +951,29 @@ final class ClaudeCompanionWidget: Widget {
     override func layoutSublayers() {
         super.layoutSublayers()
         let midY = bounds.midY
-        pill.frame = CGRect(x: 0, y: round(midY - 11.5), width: bounds.width, height: 23)
+        let showKeys = pendingPermissionId != nil
+        let keysW: CGFloat = showKeys ? (5 + 42 + 4 + 44) : 0
+        let pillW = max(bounds.width - keysW, 44)
+        pill.frame = CGRect(x: 0, y: round(midY - 11.5), width: pillW, height: 23)
         spark.position = CGPoint(x: 13.5, y: 11.5)
-        textLayer.place(x: 24, midY: 11.5, maxWidth: max(bounds.width - 32, 16))
+        textLayer.place(x: 24, midY: 11.5, maxWidth: max(pillW - 32, 16))
+
+        if showKeys {
+            let dx = pillW + 5
+            denyFrame = CGRect(x: dx, y: round(midY - 11.5), width: 42, height: 23)
+            denyButton.frame = denyFrame
+            let dw = denyLabel.text?.textWidth ?? 26
+            denyLabel.place(x: round((42 - dw) / 2), midY: 11.5)
+
+            let ax = dx + 46
+            allowFrame = CGRect(x: ax, y: round(midY - 11.5), width: 44, height: 23)
+            allowButton.frame = allowFrame
+            let aw = allowLabel.text?.textWidth ?? 28
+            allowLabel.place(x: round((44 - aw) / 2), midY: 11.5)
+        } else {
+            denyFrame = .zero
+            allowFrame = .zero
+        }
     }
 }
 

@@ -393,7 +393,15 @@ final class BarView: NSView {
             switch hit.tap {
             case .openApp: onAction?(.openApp)
             case .openFinder: onAction?(.openFinder)
-            case .switchToClaude: onAction?(.switchToClaude)
+            case .switchToClaude:
+                if let cw = hit as? ClaudeCompanionWidget {
+                    let ptInWidget = CGPoint(x: local.x - cw.frame.minX, y: local.y - cw.frame.minY)
+                    if let action = cw.action(atLocalPoint: ptInWidget) {
+                        onAction?(action)
+                    }
+                } else {
+                    onAction?(.switchToClaude)
+                }
             case .detail(let kind): showDetail(kind)
             case .none: break
             }

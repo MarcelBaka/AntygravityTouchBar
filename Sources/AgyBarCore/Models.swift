@@ -145,22 +145,47 @@ public enum DataSource: String, Equatable, Sendable {
     case none, live, demo
 }
 
+public struct ClaudePendingRequest: Equatable, Sendable {
+    public var id: String
+    public var sessionId: String
+    public var kind: String
+    public var title: String
+    public var detail: String?
+
+    public init(id: String, sessionId: String, kind: String, title: String, detail: String? = nil) {
+        self.id = id
+        self.sessionId = sessionId
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+    }
+}
+
 public struct ClaudeCompanionModel: Equatable, Sendable {
     public var phase: String
     public var label: String
     public var detail: String?
     public var sessionCount: Int
     public var updatedAt: Date
+    public var pendingRequest: ClaudePendingRequest?
 
-    public init(phase: String, label: String, detail: String? = nil, sessionCount: Int = 0, updatedAt: Date = Date()) {
+    public init(
+        phase: String,
+        label: String,
+        detail: String? = nil,
+        sessionCount: Int = 0,
+        updatedAt: Date = Date(),
+        pendingRequest: ClaudePendingRequest? = nil
+    ) {
         self.phase = phase
         self.label = label
         self.detail = detail
         self.sessionCount = sessionCount
         self.updatedAt = updatedAt
+        self.pendingRequest = pendingRequest
     }
 
-    public var isUrgent: Bool { phase == "attention" || phase == "waiting" || phase == "error" }
+    public var isUrgent: Bool { phase == "attention" || phase == "waiting" || phase == "error" || pendingRequest != nil }
 }
 
 public struct BarModel: Equatable, Sendable {

@@ -2,11 +2,13 @@ import AppKit
 import AgyBarCore
 import notify
 
-/// Read-only companion monitor for `Claude-TouchBar` (com.claudetouchbar.app).
-/// Never writes to Claude-TouchBar's directory or polls on a timer — listens via FSEvents + Darwin notify_post.
+/// Companion monitor for `Claude-TouchBar` (com.claudetouchbar.app).
+/// Reads `sessions/*.json` and `requests/*.json` via FSEvents + Darwin notify_post (zero polling),
+/// and can write `requests/<id>.response.json` + post `com.claudetouchbar.response` when the user taps Allow/Deny.
 final class ClaudeCompanionMonitor {
     static let bundleID = "com.claudetouchbar.app"
     static let changeNotification = "com.claudetouchbar.changed"
+    static let responseNotification = "com.claudetouchbar.response"
 
     struct SessionDTO: Decodable {
         var sessionId: String
@@ -17,6 +19,20 @@ final class ClaudeCompanionMonitor {
         var message: String?
         var phaseSince: Date?
         var updatedAt: Date?
+    }
+
+    struct RequestDTO: Decodable {
+        var id: String
+        var sessionId: String
+        var kind: String
+        var title: String
+        var detail: String?
+        var createdAt: Date?
+    }
+
+    private struct ResponseDTO: Encodable {
+        var id: String
+        var action: String
     }
 
     var onChange: ((ClaudeCompanionModel?, Bool) -> Void)?
@@ -42,8 +58,21 @@ final class ClaudeCompanionMonitor {
         supportDirectory.appendingPathComponent("sessions", isDirectory: true)
     }
 
+    static var requestsDirectory: URL {
+        supportDirectory.appendingPathComponent("requests", isDirectory: true)
+    }
+
     static func isRunning() -> Bool {
         NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == bundleID }
+    }
+
+    static func respond(requestId: String, action: String) {
+        let safe = requestId.replacingOccurrences(of: "/", with: "_")
+        let url = requestsDirectory.appendingPathComponent("\(safe).response.json")
+        guard let data = try? JSONEncoder().encode(ResponseDTO(id: requestId, action: action)) else { return }
+        try? FileManager.default.createDirectory(at: requestsDirectory, withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+        notify_post(responseNotification)
     }
 
     func start() {
@@ -82,7 +111,7 @@ final class ClaudeCompanionMonitor {
     }
 
     private func startStream() {
-        let dir = Self.sessionsDirectory.path
+        let dir = Self.supportDirectory.path
         guard FileManager.default.fileExists(atPath: dir) else { return }
         let paths = [dir] as CFArray
         var ctx = FSEventStreamContext(
@@ -120,14 +149,27 @@ final class ClaudeCompanionMonitor {
         let nextModel: ClaudeCompanionModel?
         if running {
             let fm = FileManager.default
-            let files = (try? fm.contentsOfDirectory(at: Self.sessionsDirectory, includingPropertiesForKeys: nil)) ?? []
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .secondsSince1970
-            let dtos = files
+
+            let sessionFiles = (try? fm.contentsOfDirectory(at: Self.sessionsDirectory, includingPropertiesForKeys: nil)) ?? []
+            let dtos = sessionFiles
                 .filter { $0.pathExtension == "json" }
                 .compactMap { try? Data(contentsOf: $0) }
                 .compactMap { try? decoder.decode(SessionDTO.self, from: $0) }
-            nextModel = Self.summarize(dtos, now: now)
+
+            let reqFiles = (try? fm.contentsOfDirectory(at: Self.requestsDirectory, includingPropertiesForKeys: nil)) ?? []
+            let reqs = reqFiles
+                .filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasSuffix(".response.json") }
+                .compactMap { file -> RequestDTO? in
+                    guard let dto = try? decoder.decode(RequestDTO.self, from: Data(contentsOf: file)) else { return nil }
+                    let safe = dto.id.replacingOccurrences(of: "/", with: "_")
+                    let respURL = Self.requestsDirectory.appendingPathComponent("\(safe).response.json")
+                    if fm.fileExists(atPath: respURL.path) { return nil }
+                    return dto
+                }
+
+            nextModel = Self.summarize(dtos, requests: reqs, now: now)
             scheduleDecay(dtos, now: now)
         } else {
             decayWork?.cancel()
@@ -159,10 +201,18 @@ final class ClaudeCompanionMonitor {
         DispatchQueue.main.asyncAfter(deadline: .now() + next.timeIntervalSince(now) + 0.5, execute: work)
     }
 
-    static func summarize(_ dtos: [SessionDTO], now: Date) -> ClaudeCompanionModel {
+    static func summarize(_ dtos: [SessionDTO], requests: [RequestDTO] = [], now: Date) -> ClaudeCompanionModel {
         let fresh = dtos.filter { now.timeIntervalSince($0.updatedAt ?? $0.phaseSince ?? .distantPast) <= SessionAggregator.staleTTL }
+        let activeRequest: ClaudePendingRequest? = requests
+            .filter { now.timeIntervalSince($0.createdAt ?? now) <= SessionAggregator.waitingStaleTTL }
+            .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
+            .first
+            .map { ClaudePendingRequest(id: $0.id, sessionId: $0.sessionId, kind: $0.kind, title: $0.title, detail: $0.detail) }
+
         guard !fresh.isEmpty else {
-            return ClaudeCompanionModel(phase: "idle", label: "Ready", sessionCount: 0, updatedAt: now)
+            let phase = activeRequest != nil ? "attention" : "idle"
+            let label = activeRequest != nil ? "Approval" : "Ready"
+            return ClaudeCompanionModel(phase: phase, label: label, sessionCount: 0, updatedAt: now, pendingRequest: activeRequest)
         }
 
         func effectivePhase(_ s: SessionDTO) -> String {
@@ -193,14 +243,15 @@ final class ClaudeCompanionMonitor {
             return (a.updatedAt ?? .distantPast) < (b.updatedAt ?? .distantPast)
         }!
 
-        let phase = effectivePhase(best)
-        let label = shortLabel(phase: phase, activity: best.activity)
+        let phase = activeRequest != nil ? "attention" : effectivePhase(best)
+        let label = activeRequest != nil ? "Approval" : shortLabel(phase: phase, activity: best.activity)
         return ClaudeCompanionModel(
             phase: phase,
             label: label,
-            detail: best.detail ?? best.message,
+            detail: activeRequest?.detail ?? best.detail ?? best.message,
             sessionCount: fresh.count,
-            updatedAt: best.updatedAt ?? now
+            updatedAt: best.updatedAt ?? now,
+            pendingRequest: activeRequest
         )
     }
 

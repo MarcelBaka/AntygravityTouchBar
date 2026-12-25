@@ -140,6 +140,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .openFinder: AppLocator.shared.openProjectFolder(for: model)
         case .switchToClaude:
             if presenter.isAvailable { presenter.minimize() }
+        case .respondClaude(let requestId, let action):
+            ClaudeCompanionMonitor.respond(requestId: requestId, action: action)
         case .nextSession: if settings.demoMode { mock.cycleSession(1) } else { monitor.cycleSession(1) }
         case .previousSession: if settings.demoMode { mock.cycleSession(-1) } else { monitor.cycleSession(-1) }
         case .showSystemBar: presenter.minimize()

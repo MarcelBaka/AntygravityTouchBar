@@ -96,6 +96,16 @@ enum Snapshot {
             project: proj, source: .live,
             claudeCompanion: ClaudeCompanionModel(phase: "idle", label: "Ready", sessionCount: 1, updatedAt: now)
         )
+        let claudeRequest = BarModel(
+            phase: .working, activity: .searching,
+            detail: "Check installed browsers and tools",
+            turnStartedAt: now.addingTimeInterval(-12),
+            project: nil, source: .live,
+            claudeCompanion: ClaudeCompanionModel(
+                phase: "attention", label: "Approval", sessionCount: 1, updatedAt: now,
+                pendingRequest: ClaudePendingRequest(id: "r1", sessionId: "cs1", kind: "permission", title: "Run command?", detail: "npm test")
+            )
+        )
         return [
             Case(name: "1000-offline", model: offline),
             Case(name: "1000-idle", model: idle, layout: BarLayout(kinds: [.brand, .divider, .status, .model, .project, .clock])),
@@ -110,6 +120,7 @@ enum Snapshot {
             Case(name: "750-stress-long", model: stress, width: 750),
             Case(name: "692-claude-working", model: claudeSearching, width: Theme.companionCompactWidth),
             Case(name: "692-claude-approval", model: claudeApproval, width: Theme.companionCompactWidth),
+            Case(name: "692-claude-request", model: claudeRequest, width: Theme.companionCompactWidth),
             Case(name: "692-claude-with-project", model: claudeFull, width: Theme.companionCompactWidth),
             Case(name: "1000-detail-status", model: working, detail: .status),
             Case(name: "1000-detail-project", model: working, detail: .project),

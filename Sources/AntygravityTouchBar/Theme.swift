@@ -4,8 +4,8 @@ import AgyBarCore
 enum Theme {
     static let height: CGFloat = 30
     static let fullWidth: CGFloat = 1000
-    static let compactWidth: CGFloat = 750
-    static let companionCompactWidth: CGFloat = 692
+    static let compactWidth: CGFloat = 685
+    static let companionCompactWidth: CGFloat = 636
     static let trayWidth: CGFloat = 38
     static let scale: CGFloat = 2
 

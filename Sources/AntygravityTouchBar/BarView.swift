@@ -91,7 +91,7 @@ final class BarView: NSView {
         }
     }
 
-    private var edgeInset: CGFloat { (model?.pages.count ?? 0) > 1 ? 16 : 0 }
+    private var edgeInset: CGFloat { (model?.pages.count ?? 0) > 1 ? 14 : 0 }
 
     private func rebuildWidgets() {
         let old = Dictionary(widgets.map { ($0.config.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -126,7 +126,8 @@ final class BarView: NSView {
             actionButton.backgroundColor = Theme.waitingBg.cgColor
             actionButton.borderColor = Theme.waiting.cgColor
             actionButton.borderWidth = 0.75
-            actionLabel.text = NSAttributedString("Open Antigravity ↗", font: Theme.label, color: Theme.waiting)
+            let isCompact = (adaptWidth ?? bounds.width) <= 760
+            actionLabel.text = NSAttributedString(isCompact ? "Open App ↗" : "Open Antigravity ↗", font: Theme.label, color: Theme.waiting)
         } else if model.phase == .error {
             actionButton.backgroundColor = Theme.key.cgColor
             actionButton.borderColor = NSColor.clear.cgColor
@@ -233,15 +234,19 @@ final class BarView: NSView {
             detailText.place(x: 12, midY: bounds.midY, maxWidth: max(bounds.width - 24, 60))
 
             let w = main.bounds.width
-            for x in widgets { x.adapt(to: adaptWidth ?? w) }
-            autoClaude.adapt(to: adaptWidth ?? w)
+            let effW = adaptWidth ?? w
+            for x in widgets { x.adapt(to: effW) }
+            autoClaude.adapt(to: effW)
 
             var limit = w - 10
             if !actionButton.isHidden {
-                let lw = (actionLabel.text?.textWidth ?? 60) + 22
-                actionButtonFrame = CGRect(x: w - lw - 8, y: round(bounds.midY - 12), width: lw, height: 24)
+                if model?.phase == .waiting {
+                    actionLabel.text = NSAttributedString(effW <= 760 ? "Open App ↗" : "Open Antigravity ↗", font: Theme.label, color: Theme.waiting)
+                }
+                let lw = (actionLabel.text?.textWidth ?? 60) + 20
+                actionButtonFrame = CGRect(x: max(w - lw - 10, 0), y: round(bounds.midY - 12), width: lw, height: 24)
                 actionButton.frame = actionButtonFrame
-                actionLabel.place(x: 11, midY: 12)
+                actionLabel.place(x: 10, midY: 12)
                 limit = actionButtonFrame.minX - gap
             } else {
                 actionButtonFrame = .zero

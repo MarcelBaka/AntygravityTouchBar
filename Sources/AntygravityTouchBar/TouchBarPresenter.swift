@@ -130,7 +130,7 @@ final class TouchBarPresenter: NSObject, NSTouchBarDelegate {
         maxC.priority = .defaultHigh
         preferredWidth = pref
         maxWidth = maxC
-        NSLayoutConstraint.activate([pref, maxC, barView.widthAnchor.constraint(greaterThanOrEqualToConstant: 480)])
+        NSLayoutConstraint.activate([pref, maxC, barView.widthAnchor.constraint(greaterThanOrEqualToConstant: 420)])
         item.view = barView
         return item
     }
